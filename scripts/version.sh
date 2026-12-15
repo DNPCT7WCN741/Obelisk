@@ -6,8 +6,12 @@
 
 # A key that orders version or tag $1 as Sparkle orders it, compared as text; fails for any other name.
 version_key() {
-    local v="${1#v}" patch4=0 stage=1 beta=0
-    if [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.beta([0-9]+)$ ]]; then
+    local v="${1#v}" patch4=0 patch5=0 stage=1 beta=0
+    if [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.beta([0-9]+)$ ]]; then
+        patch4="${BASH_REMATCH[4]}" patch5="${BASH_REMATCH[5]}" stage=0 beta="${BASH_REMATCH[6]}"
+    elif [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        patch4="${BASH_REMATCH[4]}" patch5="${BASH_REMATCH[5]}"
+    elif [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)\.beta([0-9]+)$ ]]; then
         patch4="${BASH_REMATCH[4]}" stage=0 beta="${BASH_REMATCH[5]}"
     elif [[ "$v" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.beta([0-9]+)$ ]]; then
         stage=0 beta="${BASH_REMATCH[4]}"
@@ -22,6 +26,6 @@ version_key() {
     else
         return 1
     fi
-    printf '%010d%010d%010d%010d%d%010d' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" \
-        "$((10#${BASH_REMATCH[3]}))" "$((10#$patch4))" "$stage" "$((10#$beta))"
+    printf '%010d%010d%010d%010d%010d%d%010d' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" \
+        "$((10#${BASH_REMATCH[3]}))" "$((10#$patch4))" "$((10#$patch5))" "$stage" "$((10#$beta))"
 }

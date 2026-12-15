@@ -717,6 +717,9 @@ fn build_session_config(cfg: &BridgeConfig, view_res: UVec2, fps: f32) -> Sessio
                     "use_full_range": true
                 }
             },
+            "audio": {
+                "microphone": { "enabled": true }
+            },
             "connection": {
                 "stream_protocol": { "variant": proto_str }
             }
@@ -724,6 +727,31 @@ fn build_session_config(cfg: &BridgeConfig, view_res: UVec2, fps: f32) -> Sessio
     });
     let _ = session.merge_from_json(&patch);
     session
+}
+
+/// Converts incoming ALVR mono 16-bit PCM at `src_rate` Hz to 48 kHz mono 16-bit PCM
+/// expected by ObeliskVRRenderer (`0x0B` packet -> `MicOut` -> `VRmin Mic`).
+fn append_mono_i16_48k(pcm: &[u8], src_rate: u32, out: &mut Vec<u8>) {
+    let sample_count = pcm.len() / 2;
+    if sample_count == 0 {
+        return;
+    }
+    if src_rate == 0 || src_rate == 48_000 {
+        out.extend_from_slice(&pcm[..sample_count * 2]);
+        return;
+    }
+    let out_samples = ((sample_count as u64) * 48_000 / (src_rate as u64)).max(1) as usize;
+    let ratio = (src_rate as f64) / 48_000.0;
+    for i in 0..out_samples {
+        let pos = (i as f64) * ratio;
+        let idx = (pos as usize).min(sample_count - 1);
+        let next = (idx + 1).min(sample_count - 1);
+        let frac = pos - (idx as f64);
+        let s0 = i16::from_le_bytes([pcm[idx * 2], pcm[idx * 2 + 1]]) as f64;
+        let s1 = i16::from_le_bytes([pcm[next * 2], pcm[next * 2 + 1]]) as f64;
+        let v = (s0 + (s1 - s0) * frac).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
 }
 
 struct UdpDiscoverySocket {
@@ -1031,21 +1059,24 @@ fn run_client_session(
         }
     });
 
-    // Thread 3: Headset microphone PCM -> ObeliskVRRenderer (0x0B tag)
+    // Thread 3: Headset microphone PCM -> ObeliskVRRenderer (0x0B tag, 48 kHz mono i16)
     let mic_alive = Arc::clone(&alive);
     let mic_state = Arc::clone(&state);
     let mic_ipc = Arc::clone(&ipc);
+    let mic_sample_rate = caps.microphone_sample_rate;
     let mic_thread = thread::spawn(move || {
         let mut buf = Vec::with_capacity(4096);
         while mic_alive.load(Ordering::Relaxed) && !mic_state.shutdown.load(Ordering::Relaxed) {
             match mic_receiver.recv(STREAM_RECV_TIMEOUT) {
                 Ok(pkt) => {
                     if let Ok((_, pcm)) = pkt.get() {
-                        if !pcm.is_empty() {
+                        if pcm.len() >= 2 {
                             buf.clear();
                             buf.push(0x0B);
-                            buf.extend_from_slice(pcm);
-                            mic_ipc.send_quest_msg(&buf);
+                            append_mono_i16_48k(pcm, mic_sample_rate, &mut buf);
+                            if buf.len() > 1 {
+                                mic_ipc.send_quest_msg(&buf);
+                            }
                         }
                     }
                 }
@@ -1532,9 +1563,16 @@ mod tests {
                 })
                 .unwrap();
 
-            let _cfg_pkt: alvr_packets::StreamConfigPacket = proto
+            let cfg_pkt: alvr_packets::StreamConfigPacket = proto
                 .recv(Duration::from_secs(3))
                 .unwrap_or_else(|e| panic!("recv StreamConfigPacket: {e}"));
+            let parsed_session: alvr_session::SessionConfig =
+                serde_json::from_str(&cfg_pkt.session).expect("parse StreamConfigPacket session");
+            let parsed_settings = parsed_session.to_settings();
+            assert!(
+                matches!(parsed_settings.audio.microphone, alvr_session::settings_schema::Switch::Enabled(_)),
+                "ALVR StreamConfigPacket must enable headset microphone streaming on macOS"
+            );
             let (mut cs, mut cr) = proto.split(Duration::from_millis(500)).unwrap();
 
             let start: ServerControlPacket = cr
@@ -1689,5 +1727,35 @@ mod tests {
         assert!(client_done.load(Ordering::Relaxed));
         assert!(client_got_video.load(Ordering::Relaxed), "mock Vision Pro should receive HEVC IDR with matching timestamp");
         assert!(client_got_audio.load(Ordering::Relaxed), "mock Vision Pro should receive 48kHz stereo PCM audio");
+    }
+
+    #[test]
+    fn test_append_mono_i16_48k() {
+        // 48 kHz passthrough
+        let src48: Vec<u8> = [0i16, 1000, -1000, 32767]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let mut out = vec![0x0B];
+        append_mono_i16_48k(&src48, 48_000, &mut out);
+        assert_eq!(&out[1..], src48.as_slice());
+
+        // 16 kHz -> 48 kHz (3x upsample, linear interpolation)
+        let src16: Vec<u8> = [0i16, 3000, 6000]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let mut out16 = vec![0x0B];
+        append_mono_i16_48k(&src16, 16_000, &mut out16);
+        let samples: Vec<i16> = out16[1..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(samples.len(), 9);
+        assert_eq!(samples[0], 0);
+        assert_eq!(samples[1], 1000);
+        assert_eq!(samples[2], 2000);
+        assert_eq!(samples[3], 3000);
+        assert_eq!(samples[6], 6000);
     }
 }

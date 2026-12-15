@@ -36,7 +36,7 @@ struct VRView: View {
                 streamingSection
                 trackingSection
                 headsetSection
-                runtimeSection
+                wayvrSection
                 recordingSection
                 advancedSection
                 attributionSection
@@ -121,9 +121,10 @@ struct VRView: View {
     private var statusSection: some View {
         ObeliskCard {
             ObeliskRow(title: statusTitle) {
+                let connected = vr.questConnected || vr.alvrConnected
                 SymbolTile(
-                    name: vr.questConnected ? "checkmark.circle.fill" : (vr.isRunning ? "dot.radiowaves.left.and.right" : "wifi.slash"),
-                    colors: vr.questConnected ? TileColors.green : (vr.isRunning ? TileColors.blue : TileColors.graphite)
+                    name: connected ? "checkmark.circle.fill" : (vr.isRunning ? "dot.radiowaves.left.and.right" : "wifi.slash"),
+                    colors: connected ? TileColors.green : (vr.isRunning ? TileColors.blue : TileColors.graphite)
                 )
             } detail: {
                 Text(statusDetail)
@@ -171,6 +172,10 @@ struct VRView: View {
     }
 
     private var statusTitle: String {
+        if vr.alvrConnected {
+            let name = vr.alvrDisplayName.isEmpty ? "Apple Vision Pro" : vr.alvrDisplayName
+            return vr.gameStreaming ? "Streaming to \(name) (ALVR)" : "Connected · \(name) (ALVR)"
+        }
         if vr.questConnected {
             return vr.gameStreaming
                 ? L10n.string("ui.vr.status.streaming")
@@ -182,11 +187,19 @@ struct VRView: View {
     }
 
     private var statusDetail: String {
+        if vr.alvrConnected {
+            var parts = ["ALVR v20.14 · \(vr.eye)×\(vr.eyeH) @ \(vr.fps) Hz · \(vr.mbps) Mbps (\(vr.codec.title))"]
+            if !vr.alvrPeerIP.isEmpty { parts.append(vr.alvrPeerIP) }
+            if let bat = vr.alvrBatteryPct { parts.append("\(vr.alvrBatteryPlugged ? "⚡" : "Battery ")\(bat)%") }
+            return parts.joined(separator: " · ")
+        }
         if vr.questConnected {
             return L10n.string("ui.vr.status.connected_detail", vr.eye, vr.fps, vr.mbps)
         }
         if vr.isRunning {
-            return L10n.string("ui.vr.status.waiting_detail")
+            return vr.alvrEnabled
+                ? "Waiting for Quest (VRmin) or Apple Vision Pro (ALVR v20.14.x) on your local network…"
+                : L10n.string("ui.vr.status.waiting_detail")
         }
         return L10n.string("ui.vr.status.stopped_detail")
     }
@@ -839,6 +852,58 @@ struct VRView: View {
     private var headsetSection: some View {
         GamePageSection(title: L10n.string("ui.vr.headset.section")) {
             ObeliskCard {
+                ObeliskRow(title: L10n.string("ui.vr.companion.row_title")) {
+                    SymbolTile(
+                        name: vrminRuntimeIconName,
+                        colors: vrminRuntimeTileColors
+                    )
+                } detail: {
+                    Text(vrminRuntimeDetail)
+                } accessory: {
+                    HStack(spacing: 8) {
+                        if vr.latestVRminRelease != nil {
+                            GlassCapsuleButton(
+                                title: L10n.string("ui.vr.companion.whats_new"),
+                                systemImage: "doc.text",
+                                identifier: "vr-companion-notes-sheet"
+                            ) {
+                                showingReleaseNotesSheet = true
+                            }
+                        }
+                        if vr.isVRminUpdateAvailable && vr.canUpdateDetectedQuest && !vr.isUpdatingVRmin {
+                            let installed = vr.detectedQuestDevice?.isInstalled == true
+                            AccentCapsuleButton(
+                                title: installed
+                                    ? L10n.string("ui.vr.companion.update_action")
+                                    : L10n.string("ui.vr.wizard.open_action"),
+                                identifier: "vr-companion-row-update"
+                            ) {
+                                if installed {
+                                    vr.installLatestVRmin()
+                                } else {
+                                    showingInstallWizard = true
+                                }
+                            }
+                        } else if vr.detectedQuestDevice?.isInstalled != true {
+                            AccentCapsuleButton(
+                                title: L10n.string("ui.vr.wizard.open_action"),
+                                identifier: "vr-companion-setup-wizard"
+                            ) {
+                                showingInstallWizard = true
+                            }
+                        }
+                        GlassCapsuleButton(
+                            title: L10n.string("ui.vr.companion.check"),
+                            systemImage: "arrow.clockwise",
+                            identifier: "vr-companion-check"
+                        ) {
+                            vr.refreshVRminStatus(forceReleaseFetch: true)
+                        }
+                    }
+                }
+
+                ObeliskCardDivider()
+
                 ObeliskRow(title: L10n.string("ui.vr.streaming.headset_hud")) {
                     SymbolTile(name: "chart.bar.xaxis", colors: TileColors.blue)
                 } detail: {
@@ -931,137 +996,7 @@ struct VRView: View {
         }
     }
 
-    // MARK: SteamVR & Bundled Runtimes
-
-    private var runtimeSection: some View {
-        GamePageSection(title: L10n.string("ui.vr.runtime.section")) {
-            ObeliskCard {
-                ObeliskRow(title: L10n.string("ui.vr.runtime.bundled")) {
-                    SymbolTile(
-                        name: bundledReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
-                        colors: bundledReady ? TileColors.green : TileColors.gold
-                    )
-                } detail: {
-                    Text(bundledReady
-                         ? L10n.string("ui.vr.runtime.bundled_ready")
-                         : L10n.string("ui.vr.runtime.bundled_missing"))
-                } accessory: {
-                    GlassCapsuleButton(
-                        title: L10n.string("ui.vr.runtime.open_logs"),
-                        systemImage: "folder",
-                        identifier: "vr-open-data"
-                    ) {
-                        vr.openDataFolder()
-                    }
-                }
-
-                ObeliskCardDivider()
-
-                ObeliskRow(title: L10n.string("ui.vr.companion.row_title")) {
-                    SymbolTile(
-                        name: vrminRuntimeIconName,
-                        colors: vrminRuntimeTileColors
-                    )
-                } detail: {
-                    Text(vrminRuntimeDetail)
-                } accessory: {
-                    HStack(spacing: 8) {
-                        if vr.latestVRminRelease != nil {
-                            GlassCapsuleButton(
-                                title: L10n.string("ui.vr.companion.whats_new"),
-                                systemImage: "doc.text",
-                                identifier: "vr-companion-notes-sheet"
-                            ) {
-                                showingReleaseNotesSheet = true
-                            }
-                        }
-                        if vr.isVRminUpdateAvailable && vr.canUpdateDetectedQuest && !vr.isUpdatingVRmin {
-                            let installed = vr.detectedQuestDevice?.isInstalled == true
-                            AccentCapsuleButton(
-                                title: installed
-                                    ? L10n.string("ui.vr.companion.update_action")
-                                    : L10n.string("ui.vr.wizard.open_action"),
-                                identifier: "vr-companion-row-update"
-                            ) {
-                                if installed {
-                                    vr.installLatestVRmin()
-                                } else {
-                                    showingInstallWizard = true
-                                }
-                            }
-                        } else if vr.detectedQuestDevice?.isInstalled != true {
-                            AccentCapsuleButton(
-                                title: L10n.string("ui.vr.wizard.open_action"),
-                                identifier: "vr-companion-setup-wizard"
-                            ) {
-                                showingInstallWizard = true
-                            }
-                        }
-                        GlassCapsuleButton(
-                            title: L10n.string("ui.vr.companion.check"),
-                            systemImage: "arrow.clockwise",
-                            identifier: "vr-companion-check"
-                        ) {
-                            vr.refreshVRminStatus(forceReleaseFetch: true)
-                        }
-                    }
-                }
-
-                ObeliskCardDivider()
-
-                ObeliskRow(title: L10n.string("ui.vr.runtime.steamvr")) {
-                    SymbolTile(
-                        name: vr.runtimeInfo.steamvrPath != nil ? "checkmark.circle.fill" : "shippingbox",
-                        colors: vr.runtimeInfo.steamvrPath != nil ? TileColors.green : TileColors.blue
-                    )
-                } detail: {
-                    Text(vr.runtimeInfo.steamvrPath
-                         ?? L10n.string("ui.vr.runtime.steamvr_missing"))
-                        .lineLimit(2)
-                } accessory: {
-                    HStack(spacing: 8) {
-                        if !vr.customSteamVRPath.isEmpty {
-                            GlassCapsuleButton(
-                                title: L10n.string("ui.vr.runtime.clear"),
-                                systemImage: "xmark",
-                                identifier: "vr-clear-steamvr"
-                            ) {
-                                vr.clearCustomSteamVRPath()
-                            }
-                        }
-                        GlassCapsuleButton(
-                            title: L10n.string("ui.vr.runtime.choose_folder"),
-                            systemImage: "folder.badge.plus",
-                            identifier: "vr-choose-steamvr"
-                        ) {
-                            vr.chooseSteamVRFolder()
-                        }
-                    }
-                }
-
-                ObeliskCardDivider()
-
-                DisclosureGroup(L10n.string("ui.vr.runtime.live_log"), isExpanded: $showLogs) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(vr.logs.enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(10)
-                    }
-                    .frame(height: 180)
-                    .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-                    .padding(.top, 8)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-            }
-        }
-    }
+    // MARK: VRmin Companion & Bundled Runtime Helpers
 
     private var vrminRuntimeIconName: String {
         if vr.isVRminUpdateAvailable { return "arrow.down.circle.fill" }
@@ -1112,6 +1047,162 @@ struct VRView: View {
             && vr.runtimeInfo.openxrBundled
             && vr.runtimeInfo.opencompositeBundled
             && vr.runtimeInfo.steamvrDriverBundled
+    }
+
+    // MARK: Desktop Overlay (Wristwatch, Layout Mode & In-Game Mac Desktop Control)
+
+    private var wayvrSection: some View {
+        GamePageSection(title: "Desktop Overlay") {
+            ObeliskCard {
+                ObeliskRow(title: "In-Game Overlay") {
+                    SymbolTile(name: "rectangle.on.rectangle", colors: vr.wayvrEnabled ? TileColors.blue : TileColors.graphite)
+                } detail: {
+                    Text("XSOverlay-inspired Layout Mode and floating Mac screens inside VR games. Pointing at any unlocked overlay captures only that hand's laser without leaking clicks into VRChat.")
+                } accessory: {
+                    Toggle("In-Game Overlay",
+                           isOn: Binding(get: { vr.wayvrEnabled }, set: { vr.wayvrEnabled = $0 }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .pointerCursor()
+                        .accessibilityIdentifier("vr-wayvr-enabled")
+                }
+
+                if vr.wayvrEnabled {
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Wristwatch") {
+                        SymbolTile(name: "applewatch.side.right", colors: vr.wayvrWatchEnabled ? TileColors.blue : TileColors.graphite)
+                    } detail: {
+                        Text("Glance at your wrist to fade the watch in (clock, session timer, media controls, and Layout Mode). Swap wrists anytime from the Layout Toolbar or by grabbing the watch in Layout Mode.")
+                    } accessory: {
+                        HStack(spacing: 10) {
+                            GlassMenuPicker(
+                                title: "Wristwatch Hand",
+                                value: vr.wayvrWatchHand.title,
+                                selection: Binding(get: { vr.wayvrWatchHand }, set: { vr.wayvrWatchHand = $0 }),
+                                identifier: "vr-wayvr-hand"
+                            ) {
+                                ForEach(VRWayvrWatchHand.allCases) { h in
+                                    Text(h.title).tag(h)
+                                }
+                            }
+                            .disabled(!vr.wayvrWatchEnabled)
+                            .opacity(vr.wayvrWatchEnabled ? 1.0 : 0.5)
+
+                            Toggle("Wristwatch",
+                                   isOn: Binding(get: { vr.wayvrWatchEnabled }, set: { vr.wayvrWatchEnabled = $0 }))
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .pointerCursor()
+                                .accessibilityIdentifier("vr-wayvr-watch-enabled")
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Layout Mode Shortcut") {
+                        SymbolTile(name: "rectangle.on.rectangle.angled", colors: TileColors.gold)
+                    } detail: {
+                        Text("Toggles XSOverlay-style Layout Mode to open the floating Layout Toolbar, arrange overlays, and toggle Pin/Lock modifiers (long-hold Left Menu still opens the full VRmin menu).")
+                    } accessory: {
+                        GlassMenuPicker(
+                            title: "Layout Mode Shortcut",
+                            value: vr.wayvrShortcut.title,
+                            selection: Binding(get: { vr.wayvrShortcut }, set: { vr.wayvrShortcut = $0 }),
+                            identifier: "vr-wayvr-shortcut"
+                        ) {
+                            ForEach(VRWayvrShortcut.allCases) { s in
+                                Text(s.title).tag(s)
+                            }
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Overlay Opacity") {
+                        SymbolTile(name: "circle.lefthalf.filled", colors: TileColors.violet)
+                    } detail: {
+                        Text("Adjusts transparency of floating Mac screens and windows in-game so you can keep an eye on your surroundings.")
+                    } accessory: {
+                        HStack(spacing: 10) {
+                            Slider(
+                                value: Binding(get: { Double(vr.wayvrOpacity) }, set: { vr.wayvrOpacity = Int($0.rounded()) }),
+                                in: 50...100,
+                                step: 5
+                            )
+                            .frame(width: 150)
+                            Text("\(vr.wayvrOpacity)%")
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, alignment: .trailing)
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Default Screen Curvature") {
+                        SymbolTile(name: "display", colors: TileColors.blue)
+                    } detail: {
+                        Text("Default curve for newly opened Mac displays and windows. Adjust any screen live with Grip + Trigger + Joystick X.")
+                    } accessory: {
+                        GlassMenuPicker(
+                            title: "Default Screen Curvature",
+                            value: vr.wayvrCurve.title,
+                            selection: Binding(get: { vr.wayvrCurve }, set: { vr.wayvrCurve = $0 }),
+                            identifier: "vr-wayvr-curve"
+                        ) {
+                            ForEach(VRWayvrCurvature.allCases) { c in
+                                Text(c.title).tag(c)
+                            }
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Mac Desktop Audio in VR") {
+                        SymbolTile(name: "speaker.wave.3.fill", colors: vr.wayvrDeskAudio != .off ? TileColors.green : TileColors.graphite)
+                    } detail: {
+                        Text("Mixes Mac apps (Discord, YouTube, Spotify) into your Quest headset alongside VRChat while connected.")
+                    } accessory: {
+                        GlassMenuPicker(
+                            title: "Mac Desktop Audio in VR",
+                            value: vr.wayvrDeskAudio.title,
+                            selection: Binding(get: { vr.wayvrDeskAudio }, set: { vr.wayvrDeskAudio = $0 }),
+                            identifier: "vr-wayvr-audio"
+                        ) {
+                            ForEach(VRWayvrDeskAudio.allCases) { a in
+                                Text(a.title).tag(a)
+                            }
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "XSOverlay Notifications") {
+                        SymbolTile(name: "bell.badge.fill", colors: vr.wayvrNotifications ? TileColors.blue : TileColors.graphite)
+                    } detail: {
+                        Text("Listens on 127.0.0.1:42069 for standard XSOverlay JSON notifications (VRCX, Discord relays, and VRChat tools) and shows click-through floating HUD toasts in VR.")
+                    } accessory: {
+                        Toggle("XSOverlay Notifications",
+                               isOn: Binding(get: { vr.wayvrNotifications }, set: { vr.wayvrNotifications = $0 }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .pointerCursor()
+                            .accessibilityIdentifier("vr-wayvr-notifications")
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Overlay Controls") {
+                        SymbolTile(name: "gamecontroller.fill", colors: TileColors.graphite)
+                    } detail: {
+                        Text("Double-Tap Menu: Layout Mode (saves Layout 1–3 across restarts) · Per-window Pin (📌), Lock (🔒), Anchor (World/Head/L-Hand/R-Hand), Opacity & FPS (15/30/60) · Trigger: Left Click · A/X: Right Click · B/Y: Middle Click · Stick: 2D Scroll · Grip: Move · Grip + Stick: Push/Pull · Grip + Trigger + Stick: Resize & Curve.")
+                    } accessory: {
+                        EmptyView()
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Recording (Direct Mac MP4, synced live with Quest VRmin in-game menu)
@@ -1430,6 +1521,227 @@ struct VRView: View {
                         .pointerCursor()
                         .accessibilityIdentifier("vr-headset-upscale")
                 }
+
+                ObeliskCardDivider()
+
+                ObeliskRow(title: "Auto-Fix USB-C Connection") {
+                    SymbolTile(
+                        name: "cable.connector",
+                        colors: vr.autoFixUsbNcm ? TileColors.blue : TileColors.graphite
+                    )
+                } detail: {
+                    Text("Automatically switches a USB-connected Quest out of File Transfer (MTP) mode into USB-C Ethernet (CDC-NCM) via ADB so VRmin streams over the cable instead of falling back to Wi-Fi.")
+                } accessory: {
+                    Toggle("Auto-Fix USB-C Connection",
+                           isOn: Binding(get: { vr.autoFixUsbNcm }, set: { vr.autoFixUsbNcm = $0 }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .pointerCursor()
+                        .accessibilityIdentifier("vr-auto-fix-usb-ncm")
+                }
+
+                ObeliskCardDivider()
+
+                ObeliskRow(title: "ALVR Bridge") {
+                    SymbolTile(
+                        name: "visionpro",
+                        colors: vr.alvrConnected ? TileColors.green : (vr.alvrEnabled ? TileColors.violet : TileColors.graphite)
+                    )
+                } detail: {
+                    Text("Stream PCVR games like VRChat directly to the official ALVR app (v20.14.x) on Apple Vision Pro, Pico, Vive Focus, or Quest — no sideloading or extra app required. Supports PSVR2 Sense & standard VR controllers, 26-joint hand tracking, eye/face tracking → VRCFT OSC, and stereo audio.")
+                } accessory: {
+                    Toggle("ALVR Bridge",
+                           isOn: Binding(get: { vr.alvrEnabled }, set: { vr.alvrEnabled = $0 }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .pointerCursor()
+                        .accessibilityIdentifier("vr-alvr-enabled")
+                }
+
+                if vr.alvrEnabled {
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: vr.alvrConnected ? "Connected: \(vr.alvrDisplayName.isEmpty ? "ALVR Headset" : vr.alvrDisplayName)" : "ALVR Discovery") {
+                        SymbolTile(
+                            name: vr.alvrConnected ? "checkmark.circle.fill" : "dot.radiowaves.left.and.right",
+                            colors: vr.alvrConnected ? TileColors.green : TileColors.blue
+                        )
+                    } detail: {
+                        if vr.alvrConnected {
+                            let batText = vr.alvrBatteryPct.map { " · \(vr.alvrBatteryPlugged ? "⚡" : "Battery ")\($0)%" } ?? ""
+                            Text("Streaming over ALVR v20.14 to \(vr.alvrPeerIP)\(batText). Launch VRChat above whenever you're ready.")
+                        } else if let err = vr.alvrError, !err.isEmpty {
+                            Text(err).foregroundStyle(.orange)
+                        } else if !vr.isRunning {
+                            Text("Start the VR Server above, then open ALVR (v20.14.x) on your headset to connect automatically.")
+                        } else if vr.alvrDiscoveredDevices.isEmpty {
+                            Text("Listening via Bonjour (_alvr._tcp) and UDP 9943 for Vision Pro or any ALVR v20.14.x headset on your Wi-Fi…")
+                        } else {
+                            Text("Found \(vr.alvrDiscoveredDevices.count) ALVR headset(s) on your local network.")
+                        }
+                    } accessory: {
+                        if vr.alvrConnected {
+                            GlassCapsuleButton(
+                                title: "Disconnect",
+                                systemImage: "xmark.circle",
+                                identifier: "vr-alvr-disconnect"
+                            ) {
+                                vr.alvrDisconnect()
+                            }
+                        } else if !vr.isRunning {
+                            AccentCapsuleButton(
+                                title: "Start Server",
+                                identifier: "vr-alvr-start-server"
+                            ) {
+                                vr.startServer()
+                            }
+                        }
+                    }
+
+                    ForEach(vr.alvrDiscoveredDevices) { dev in
+                        ObeliskCardDivider()
+                        ObeliskRow(title: dev.name) {
+                            SymbolTile(name: "visionpro.fill", colors: TileColors.blue)
+                        } detail: {
+                            Text("\(dev.ip) · \(dev.hostname)")
+                        } accessory: {
+                            if vr.alvrConnected && vr.alvrPeerIP == dev.ip {
+                                Text("Connected")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.green)
+                            } else {
+                                AccentCapsuleButton(
+                                    title: "Connect",
+                                    identifier: "vr-alvr-connect-\(dev.ip)"
+                                ) {
+                                    vr.alvrConnect(ip: dev.ip, hostname: dev.hostname)
+                                }
+                            }
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Auto-Connect ALVR Headsets") {
+                        SymbolTile(name: "bolt.horizontal.fill", colors: vr.alvrAutoConnect ? TileColors.green : TileColors.graphite)
+                    } detail: {
+                        Text("Automatically trusts and connects when you open ALVR on your headset on the same Wi-Fi network.")
+                    } accessory: {
+                        Toggle("Auto-Connect ALVR Headsets",
+                               isOn: Binding(get: { vr.alvrAutoConnect }, set: { vr.alvrAutoConnect = $0 }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .pointerCursor()
+                            .accessibilityIdentifier("vr-alvr-autoconnect")
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "Manual Headset IP") {
+                        SymbolTile(name: "network", colors: TileColors.graphite)
+                    } detail: {
+                        Text("Optional fallback if Bonjour/UDP discovery is blocked by your router. Check the IP shown in ALVR on your headset.")
+                    } accessory: {
+                        HStack(spacing: 8) {
+                            TextField("192.168.1.50", text: Binding(get: { vr.alvrManualIP }, set: { vr.alvrManualIP = $0 }))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 145)
+                                .accessibilityIdentifier("vr-alvr-manual-ip")
+                            GlassCapsuleButton(
+                                title: "Connect",
+                                systemImage: "arrow.right.circle",
+                                identifier: "vr-alvr-manual-connect"
+                            ) {
+                                vr.alvrConnect(ip: vr.alvrManualIP)
+                            }
+                            .disabled(vr.alvrManualIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+
+                    ObeliskCardDivider()
+
+                    ObeliskRow(title: "ALVR Quick Setup") {
+                        SymbolTile(name: "list.number", colors: TileColors.gold)
+                    } detail: {
+                        Text("1. Install ALVR v20.14.x on your headset (free on the Apple Vision Pro App Store).  2. Pair controllers (e.g. PSVR2 Sense on Vision Pro) or use hand tracking.  3. Start VR Server above, open ALVR, and launch VRChat.")
+                    } accessory: {
+                        EmptyView()
+                    }
+                }
+
+                ObeliskCardDivider()
+
+                ObeliskRow(title: L10n.string("ui.vr.runtime.bundled")) {
+                    SymbolTile(
+                        name: bundledReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
+                        colors: bundledReady ? TileColors.green : TileColors.gold
+                    )
+                } detail: {
+                    Text(bundledReady
+                         ? L10n.string("ui.vr.runtime.bundled_ready")
+                         : L10n.string("ui.vr.runtime.bundled_missing"))
+                } accessory: {
+                    GlassCapsuleButton(
+                        title: L10n.string("ui.vr.runtime.open_logs"),
+                        systemImage: "folder",
+                        identifier: "vr-open-data"
+                    ) {
+                        vr.openDataFolder()
+                    }
+                }
+
+                ObeliskCardDivider()
+
+                ObeliskRow(title: L10n.string("ui.vr.runtime.steamvr")) {
+                    SymbolTile(
+                        name: vr.runtimeInfo.steamvrPath != nil ? "checkmark.circle.fill" : "shippingbox",
+                        colors: vr.runtimeInfo.steamvrPath != nil ? TileColors.green : TileColors.blue
+                    )
+                } detail: {
+                    Text(vr.runtimeInfo.steamvrPath
+                         ?? L10n.string("ui.vr.runtime.steamvr_missing"))
+                        .lineLimit(2)
+                } accessory: {
+                    HStack(spacing: 8) {
+                        if !vr.customSteamVRPath.isEmpty {
+                            GlassCapsuleButton(
+                                title: L10n.string("ui.vr.runtime.clear"),
+                                systemImage: "xmark",
+                                identifier: "vr-clear-steamvr"
+                            ) {
+                                vr.clearCustomSteamVRPath()
+                            }
+                        }
+                        GlassCapsuleButton(
+                            title: L10n.string("ui.vr.runtime.choose_folder"),
+                            systemImage: "folder.badge.plus",
+                            identifier: "vr-choose-steamvr"
+                        ) {
+                            vr.chooseSteamVRFolder()
+                        }
+                    }
+                }
+
+                ObeliskCardDivider()
+
+                DisclosureGroup(L10n.string("ui.vr.runtime.live_log"), isExpanded: $showLogs) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(vr.logs.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(height: 180)
+                    .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.top, 8)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
             }
         }
     }

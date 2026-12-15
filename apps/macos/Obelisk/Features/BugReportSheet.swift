@@ -63,12 +63,30 @@ struct BugReportSheet: View {
                     .keyboardShortcut(.cancelAction)
                 AccentCapsuleButton(title: L10n.string("ui.report.open_issue"), systemImage: "arrow.up.right",
                                     size: .large, identifier: "bug-report-send") {
-                    model.openForkGitHubIssue()
-                    close()
+                    Task {
+                        await model.openForkGitHubIssue()
+                        close()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!model.canSend)
             }
+        }
+    }
+
+    private var attachLogsTitle: String {
+        switch model.subject {
+        case .game(store: .steam, _, _): "Attach Steam logs"
+        case .game: "Attach game logs"
+        case .app: L10n.string("ui.report.attach_logs")
+        }
+    }
+
+    private var attachLogsDetail: String {
+        if model.attachesLogs {
+            "Automatically includes a redacted excerpt of your launch & Wine logs in the GitHub issue. You can also click Show in Finder to drag full log files onto GitHub."
+        } else {
+            "Logs won't be included in the GitHub issue. Turn this on to help diagnose launch failures faster."
         }
     }
 
@@ -77,15 +95,21 @@ struct BugReportSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.files.isEmpty {
                 ObeliskCard {
-                    ObeliskRow(title: L10n.string("ui.report.attach_logs")) {
-                        SymbolTile(name: "doc.text.fill", colors: TileColors.grey)
+                    ObeliskRow(title: attachLogsTitle) {
+                        SymbolTile(name: "doc.text.fill", colors: model.attachesLogs ? TileColors.blue : TileColors.grey)
                     } detail: {
-                        Text(L10n.string("ui.report.fork_logs_hint"))
+                        Text(attachLogsDetail)
                     } accessory: {
-                        EmptyView()
+                        Toggle(attachLogsTitle, isOn: $model.attachesLogs)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .pointerCursor()
+                            .accessibilityIdentifier("bug-report-attach-logs")
                     }
-                    ObeliskCardDivider()
-                    files
+                    if model.attachesLogs {
+                        ObeliskCardDivider()
+                        files
+                    }
                 }
             }
             Text(L10n.string("ui.report.privacy", AppIdentity.name))

@@ -33,6 +33,20 @@ mkdir -p "$HELPERS_DEST" "$RESOURCES_DEST/openxr" "$RESOURCES_DEST/opencomposite
 cp "$RENDERER_BIN" "$HELPERS_DEST/ObeliskVRRenderer"
 chmod +x "$HELPERS_DEST/ObeliskVRRenderer"
 
+# Build native ALVR v20.14.1 bridge helper (Apple Vision Pro & universal ALVR support)
+ALVR_MANIFEST="$PROJECT_ROOT/crates/alvr-bridge/Cargo.toml"
+ALVR_BIN="$PROJECT_ROOT/crates/alvr-bridge/target/release/obelisk-alvr-bridge"
+if [[ -f "$ALVR_MANIFEST" ]]; then
+    if [[ ! -x "$ALVR_BIN" \
+        || "$PROJECT_ROOT/crates/alvr-bridge/src/main.rs" -nt "$ALVR_BIN" \
+        || "$ALVR_MANIFEST" -nt "$ALVR_BIN" ]]; then
+        echo "Building ObeliskALVRBridge..."
+        PATH="/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH" cargo build --release --manifest-path "$ALVR_MANIFEST"
+    fi
+    cp "$ALVR_BIN" "$HELPERS_DEST/ObeliskALVRBridge"
+    chmod +x "$HELPERS_DEST/ObeliskALVRBridge"
+fi
+
 # Copy Windows VR runtime payloads (OpenXR, OpenComposite, SteamVR driver_vrmin)
 cp "$VR_SOURCE/openxr/questvrbridge_openxr.dll" \
    "$VR_SOURCE/openxr/questvrbridge_openxr.json" \
@@ -85,6 +99,11 @@ if [[ "${CONFIGURATION:-Debug}" == Release ]]; then TIMESTAMP=--timestamp; else 
     --identifier com.zagrios.obelisk.vr-renderer \
     --entitlements "$PROJECT_ROOT/packaging/vr-renderer.entitlements" \
     "$HELPERS_DEST/ObeliskVRRenderer"
+if [[ -x "$HELPERS_DEST/ObeliskALVRBridge" ]]; then
+    /usr/bin/codesign --force --sign "$IDENTITY" "$TIMESTAMP" --options runtime \
+        --identifier com.zagrios.obelisk.alvr-bridge \
+        "$HELPERS_DEST/ObeliskALVRBridge"
+fi
 if [[ -d "$RESOURCES_DEST/VRminMic.driver" ]]; then
     /usr/bin/codesign --force --sign "$IDENTITY" "$TIMESTAMP" --options runtime \
         --identifier com.thevermin.vrmin.mic \

@@ -729,10 +729,8 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         let gl_frame_lock = (cap >= 20).then(|| ("WINE_GL_FRAME_LOCK".to_owned(), cap.to_string()));
         std::iter::once(("NPT_WSD_PACING".to_owned(), "latch".to_owned())).chain(gl_frame_lock)
     });
-    // Neptune's swapchain lets the game queue one frame ahead, not three.
-    let low_latency = config
-        .settings
-        .low_latency
+    // Neptune's swapchain lets the game queue one frame ahead, not three (desktop mode only).
+    let low_latency = (config.settings.low_latency && !config.settings.vr_mode.is_enabled())
         .then(|| ("NPT_MAX_FRAME_LATENCY".to_owned(), "1".to_owned()));
     own.into_iter()
         .map(|(name, value)| (name.to_owned(), value))

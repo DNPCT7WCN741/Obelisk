@@ -10,7 +10,7 @@ members = [
     "crates/storefronts/xbox-kit",
 ]
 resolver = "3"
-exclude = ["crates/steam-native"]
+exclude = ["crates/steam-native", "crates/alvr-bridge"]
 
 [workspace.package]
 version = "0.1.0"

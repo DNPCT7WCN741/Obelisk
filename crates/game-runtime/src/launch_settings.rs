@@ -272,7 +272,7 @@ pub fn of(
     display_rate: Option<u32>,
 ) -> View {
     let profile = profile::of(game, install);
-    View::new(game, &profile, load(library, install), locale, display_rate)
+    View::new(game, &profile, load(library, game, install), locale, display_rate)
 }
 
 /// Keeps `choices` for that installation, without those its profile or its
@@ -290,7 +290,7 @@ pub fn choose(
 ) -> std::io::Result<View> {
     let profile = profile::of(game, install);
     let choices = choices.normalized(&profile);
-    save(library, install, &choices)?;
+    save(library, game, install, &choices)?;
     Ok(View::new(game, &profile, choices, locale, display_rate))
 }
 
@@ -300,7 +300,7 @@ pub fn choose(
 /// table does not name has its installation read for Easy Anti-Cheat, which
 /// blocks on a slow disk.
 pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: &Path) -> Engine {
-    load(library, install)
+    load(library, game, install)
         .engine
         .unwrap_or_else(|| profile::engine(game, install))
 }
@@ -704,22 +704,50 @@ fn file(library: &Path, install: &Path) -> Option<PathBuf> {
     Some(library.join(FOLDER).join(name))
 }
 
-/// The player's choices for the installation in `install`. An installation
-/// without any, or whose file cannot be read, has none.
-fn load(library: &Path, install: &Path) -> Choices {
-    file(library, install)
-        .and_then(|file| fs::read(file).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// First-time launch setting defaults for games that benefit from pre-tuned
+/// desktop settings out of the box (applied only before the player saves any
+/// choices; desktop-only options are automatically skipped when VR mode is on).
+fn first_time_choices(game: profile::Game<'_>) -> Choices {
+    if matches!(game, profile::Game::Steam { app_id: 438100 }) {
+        Choices {
+            render_percent: Some(50),
+            metalfx_spatial: true,
+            metalfx_framegen: true,
+            low_latency: true,
+            ..Choices::default()
+        }
+    } else {
+        Choices::default()
+    }
 }
 
-/// Keeps `choices` for the installation in `install`. No choice at all
-/// leaves no file.
-fn save(library: &Path, install: &Path, choices: &Choices) -> std::io::Result<()> {
+/// The player's choices for the installation in `install`. When no choices
+/// file exists yet, returns the game's first-time defaults.
+fn load(library: &Path, game: profile::Game<'_>, install: &Path) -> Choices {
+    let Some(path) = file(library, install) else {
+        return first_time_choices(game);
+    };
+    match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => first_time_choices(game),
+        Err(_) => Choices::default(),
+    }
+}
+
+/// Keeps `choices` for the installation in `install`. For games without
+/// first-time defaults, empty choices leave no file; for games with first-time
+/// defaults (like VRChat), keep `{}` on disk so explicitly turning defaults off
+/// persists across launches.
+fn save(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: &Path,
+    choices: &Choices,
+) -> std::io::Result<()> {
     let Some(file) = file(library, install) else {
         return Err(std::io::ErrorKind::InvalidInput.into());
     };
-    if choices.is_empty() {
+    if choices.is_empty() && first_time_choices(game).is_empty() {
         return remove(library, install);
     }
     fs::create_dir_all(library.join(FOLDER))?;

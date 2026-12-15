@@ -69864,7 +69864,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Active — Quest Pro eye & face tracking is streaming live to VRChat OSC (127.0.0.1:9000)."
+            "value" : "Active — Eye & face tracking is streaming live to VRChat OSC (127.0.0.1:9000)."
           }
         },
         "es" : {
@@ -69917,7 +69917,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Streams Quest Pro eye gaze and 70-expression face tracking to VRChat over OSC (127.0.0.1:9000) — native eye tracking + VRCFT v2."
+            "value" : "Streams eye gaze and 70-expression face tracking from supported headsets (Quest Pro, Apple Vision Pro, and other ALVR face-tracking headsets) to VRChat over OSC (127.0.0.1:9000) — native eye tracking + VRCFT v2."
           }
         },
         "es" : {

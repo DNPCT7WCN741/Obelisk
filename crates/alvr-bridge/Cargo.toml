@@ -1,0 +1,20 @@
+[package]
+name = "obelisk-alvr-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+alvr_common = { git = "https://github.com/alvr-org/ALVR", rev = "e3fd448029c795b1b2d5835c84c6588bf01bae0d" }
+alvr_packets = { git = "https://github.com/alvr-org/ALVR", rev = "e3fd448029c795b1b2d5835c84c6588bf01bae0d" }
+alvr_session = { git = "https://github.com/alvr-org/ALVR", rev = "e3fd448029c795b1b2d5835c84c6588bf01bae0d" }
+alvr_sockets = { git = "https://github.com/alvr-org/ALVR", rev = "e3fd448029c795b1b2d5835c84c6588bf01bae0d" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"

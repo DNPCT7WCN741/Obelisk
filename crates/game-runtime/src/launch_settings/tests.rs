@@ -1114,7 +1114,7 @@ fn a_file_with_the_newer_choices_still_opens_in_an_older_build_with_its_own_choi
     let library = directory.path();
     let choices = every_choice();
     // Kept as chosen, not through `choose`, which drops what the engine does not offer.
-    save(library, Path::new("/games/game"), &choices).unwrap();
+    save(library, OTHER, Path::new("/games/game"), &choices).unwrap();
     let file = fs::read(library.join("LaunchSettings/game.json")).unwrap();
 
     let older: ChoicesOf064 = serde_json::from_slice(&file).unwrap();
@@ -1131,7 +1131,7 @@ fn a_file_with_the_newer_choices_still_opens_in_an_older_build_with_its_own_choi
             game_mode: choices.game_mode,
         }
     );
-    assert_eq!(load(library, Path::new("/games/game")), choices);
+    assert_eq!(load(library, OTHER, Path::new("/games/game")), choices);
 }
 
 #[test]
@@ -1144,7 +1144,7 @@ fn a_file_of_an_older_build_opens_without_the_newer_choices() {
     );
 
     assert_eq!(
-        load(library, Path::new("/games/game")),
+        load(library, OTHER, Path::new("/games/game")),
         Choices {
             arguments: Some("-windowed".into()),
             engine: Some(Engine::Linux),
@@ -1156,6 +1156,35 @@ fn a_file_of_an_older_build_opens_without_the_newer_choices() {
             ..Choices::default()
         }
     );
+}
+
+#[test]
+fn vrchat_gets_first_time_desktop_defaults_and_keeps_overrides() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let install = Path::new("/games/VRChat");
+    let vrchat = Game::Steam { app_id: 438100 };
+
+    // First time (no saved LaunchSettings file yet): desktop performance defaults apply.
+    let first = of(library, vrchat, install, None, None);
+    assert_eq!(first.settings.render_percent, 50);
+    assert!(first.settings.metalfx_spatial);
+    assert!(first.settings.metalfx_framegen);
+    assert!(first.settings.low_latency);
+    assert_eq!(first.settings.vr_mode, crate::vr::VrMode::Off);
+
+    // Turning all four off explicitly persists across subsequent loads.
+    let turned_off = choose(library, vrchat, install, None, None, Choices::default()).unwrap();
+    assert_eq!(turned_off.settings.render_percent, 100);
+    assert!(!turned_off.settings.metalfx_spatial);
+    assert!(!turned_off.settings.metalfx_framegen);
+    assert!(!turned_off.settings.low_latency);
+
+    let reloaded = of(library, vrchat, install, None, None);
+    assert_eq!(reloaded.settings.render_percent, 100);
+    assert!(!reloaded.settings.metalfx_spatial);
+    assert!(!reloaded.settings.metalfx_framegen);
+    assert!(!reloaded.settings.low_latency);
 }
 
 #[test]

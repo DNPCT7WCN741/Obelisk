@@ -178,6 +178,62 @@ struct BugReportSources: Sendable {
         return logs
     }
 
+    /// Builds a compact, home-path-redacted Markdown `<details>` excerpt from
+    /// the most diagnostic log files so a GitHub issue URL carries actionable
+    /// launch/Steam diagnostics automatically without exceeding URL limits.
+    func githubLogExcerpt(for files: [BugReportFile], label: String, budget: Int = 2900) async -> String? {
+        // Prioritize failed/launch JSON reports first, then primary game/wine log, then unified log.
+        let ordered = files.sorted { a, b in
+            Self.excerptPriority(a) < Self.excerptPriority(b)
+        }.filter { !$0.name.hasSuffix(".ips") && !$0.name.hasSuffix(".previous.log") && !$0.name.hasSuffix(".input.log") }
+
+        var includedNames: [String] = []
+        var sections: [String] = []
+        var remaining = budget
+
+        for file in ordered where remaining > 240 {
+            let raw: String?
+            if let url = file.url {
+                raw = Self.tail(of: url)
+            } else {
+                // Only fall back to unified log if no on-disk game logs were found yet
+                guard sections.isEmpty else { continue }
+                raw = await unifiedLog()
+            }
+            guard let raw else { continue }
+            let clean = BugReportPayload.redacted(raw, home: home)
+                .replacingOccurrences(of: "```", with: "'''")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+
+            let sliceLimit = min(remaining - 40, file.name.hasSuffix(".json") ? 900 : 1800)
+            let body: String
+            if clean.count > sliceLimit {
+                let tailIdx = clean.index(clean.endIndex, offsetBy: -sliceLimit)
+                let lineStart = clean[tailIdx...].firstIndex(of: "\n").map { clean.index(after: $0) } ?? tailIdx
+                body = "...(tail of \(file.name))...\n" + String(clean[lineStart...])
+            } else {
+                body = clean
+            }
+            includedNames.append(file.name)
+            sections.append("--- \(file.name) ---\n\(body)")
+            remaining -= (body.count + file.name.count + 16)
+        }
+
+        guard !sections.isEmpty else { return nil }
+        let summary = "\(label) (\(includedNames.joined(separator: ", ")))"
+        return "<details>\n<summary>\(summary)</summary>\n\n```text\n\(sections.joined(separator: "\n\n"))\n```\n</details>"
+    }
+
+    private static func excerptPriority(_ file: BugReportFile) -> Int {
+        if file.name.hasPrefix("failed-") { return 0 }
+        if file.name.hasPrefix("launch-") { return 1 }
+        if file.name.hasPrefix("wine-") || file.name.hasPrefix("game-") { return 2 }
+        if file.name.hasPrefix("cloud-") { return 3 }
+        if file.url == nil { return 4 }
+        return 5
+    }
+
     /// Crash reports since `date` of this process, or of a process it started
     /// and so answers for, newest first.
     private func crashes(since date: Date) -> [URL] {
@@ -437,12 +493,26 @@ final class BugReportModel: Identifiable {
     }
 
     /// Opens a pre-filled bug report on the Obelisk FX fork repository on
-    /// GitHub without sending anything to upstream getobelisk.app.
-    func openForkGitHubIssue() {
+    /// GitHub without sending anything to upstream getobelisk.app. When
+    /// `attachesLogs` is enabled, embeds a redacted excerpt of the latest
+    /// Steam/game launch logs directly into the issue body.
+    func openForkGitHubIssue() async {
         guard canSend else { return }
-        let report = BugReport(subject: subject, description: description, contact: "", mac: mac,
-                               obeliskVersion: AppIdentity.version, voileVersion: sources.voile())
-        let url = GitHubIssues.forkBug(report)
+        phase = .sending
+        let sources = self.sources, subject = self.subject, description = self.description, mac = self.mac
+        let shouldAttach = attachesLogs, currentFiles = files
+        let logLabel: String = switch subject {
+        case .game(store: .steam, _, _): "Attached Steam logs"
+        case .game: "Attached game logs"
+        case .app: "Attached Obelisk logs"
+        }
+        let url = await Task.detached {
+            let report = BugReport(subject: subject, description: description, contact: "", mac: mac,
+                                   obeliskVersion: AppIdentity.version, voileVersion: sources.voile())
+            let excerpt = shouldAttach ? await sources.githubLogExcerpt(for: currentFiles, label: logLabel) : nil
+            return GitHubIssues.forkBug(report, logExcerpt: excerpt)
+        }.value
+        phase = .editing
         issue = url
         NSWorkspace.shared.open(url)
     }

@@ -9,6 +9,8 @@ enum GitHubIssues {
     static let titleLimit = 80
     /// GitHub refuses very long URLs; the report keeps the whole description.
     static let textLimit = 2000
+    /// Maximum length of the redacted inline log excerpt appended to a GitHub issue URL.
+    static let logExcerptLimit = 3200
 
     /// The bug form for `report`, which the site gave `code`, titled "BUG : "
     /// then the game and the description's start. The contact the player gave
@@ -33,8 +35,10 @@ enum GitHubIssues {
     }
 
     /// The bug form for the Obelisk FX fork, opened directly on GitHub without
-    /// uploading diagnostic reports to upstream getobelisk.app.
-    static func forkBug(_ report: BugReport) -> URL {
+    /// uploading diagnostic reports to upstream getobelisk.app. When `logExcerpt`
+    /// is provided, appends a collapsible redacted log block so issues include
+    /// launch/Steam diagnostics immediately.
+    static func forkBug(_ report: BugReport, logExcerpt: String? = nil) -> URL {
         let summary = shortened(report.description.prefix { !$0.isNewline }, to: titleLimit)
         var fields = [
             ("template", "bug_report.yml"),
@@ -43,9 +47,16 @@ enum GitHubIssues {
         if let game = report.game {
             fields.append(("game", "\(game.name) (\(storeName(game.store)) \(game.id))"))
         }
+        var whatHappened = shortened(report.description, to: textLimit)
+        if let logExcerpt, !logExcerpt.isEmpty {
+            let trimmedLog = logExcerpt.count > logExcerptLimit
+                ? String(logExcerpt.prefix(logExcerptLimit)) + "\n… (truncated to fit GitHub URL; drag full .log from Finder if needed)\n```\n</details>"
+                : logExcerpt
+            whatHappened += "\n\n" + trimmedLog
+        }
         let version = "\(AppIdentity.name) \(report.obeliskVersion)"
         fields += [
-            ("what-happened", shortened(report.description, to: textLimit)),
+            ("what-happened", whatHappened),
             ("obelisk-version", report.voileVersion.map { "\(version) (Voile \($0))" } ?? version),
             ("mac", "\(report.chip), \(report.macModel), macOS \(report.macOSVersion)"),
         ]

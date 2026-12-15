@@ -28,6 +28,7 @@ import Vision
 import CoreML
 import CoreImage
 import MetalFX
+import IOKit.ps
 
 /// Idioma de los mensajes que se ven en el Quest: inglés (por defecto) o español (VRMIN_LANG=es, lo pasa VRmin Host)
 let IDIOMA_ES = ProcessInfo.processInfo.environment["VRMIN_LANG"] == "es"
@@ -3398,12 +3399,49 @@ final class AudioTap {
     private var acc: [Int16] = []
     private var peak: Float = 0
     private let peakLock = NSLock()
+    private var targetGain: Float = 1.0
+    private var curGain: Float = 1.0
+    private let gainLock = NSLock()
     private var silentSince: UInt64 = 0
     private var warnedSilent = false
     private var sentChunks = 0
 
     var gameEnabled = true   // VR_AUDIO=0: el sonido de los juegos queda en la Mac
     init(link: Link, muteMac: Bool) { self.link = link; self.gameMute = muteMac; self.muteMac = muteMac }
+
+    /// CoreAudio process object(s) belonging to ObeliskVRRenderer itself (which writes Quest mic audio
+    /// to VRminMic_2_UID). Excluding self from stereoGlobalTapButExcludeProcesses prevents Mix into Quest
+    /// from muting the virtual mic driver or looping the user's mic straight back into Quest speakers.
+    private func selfAudioProcesses() -> [AudioObjectID] {
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        var myPid = getpid()
+        var found: [AudioObjectID] = []
+        var trAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var obj = AudioObjectID(kAudioObjectUnknown)
+        var objSize = UInt32(MemoryLayout<AudioObjectID>.size)
+        if AudioObjectGetPropertyData(sys, &trAddr, UInt32(MemoryLayout<pid_t>.size), &myPid, &objSize, &obj) == noErr,
+           obj != kAudioObjectUnknown {
+            found.append(obj)
+        }
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(sys, &addr, 0, nil, &size) == noErr, size > 0 {
+            var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+            if AudioObjectGetPropertyData(sys, &addr, 0, nil, &size, &ids) == noErr {
+                for id in ids {
+                    if let pid = caRead(id, kAudioProcessPropertyPID, pid_t(0)), pid == myPid, !found.contains(id) {
+                        found.append(id)
+                    }
+                }
+            }
+        }
+        return found.sorted()
+    }
 
     /// Procesos de Wine que usan audio (cualquier Wine: el del prototipo o el de GameHub)
     private func wineProcesses() -> [AudioObjectID] {
@@ -3429,24 +3467,44 @@ final class AudioTap {
     func start() {
         Thread.detachNewThread { [self] in
             var lastKey = ""
+            var tick = 0
             while true {
-                // Only tap/mute Wine audio when a VR game is actually active and a Quest is connected
-                // (never hijack/mute desktop-mode games while the VR server idles in the background!).
-                let inVRGame = gameActive() && questConnected()
-                let wantGlobal = !inVRGame && DESK_AUDIO != 0 && deskActive()
-                let wantVRGameAudio = inVRGame && gameEnabled && !Vigia.shared.on
-                let wantRecAudio = inVRGame && VRRecorder.shared.wantsGameAudio && !Vigia.shared.on
-                let procs = wantGlobal ? [] : ((wantVRGameAudio || wantRecAudio) ? wineProcesses() : [])   // (Modo Centinela: el sonido queda en la Mac)
-                let mute = wantGlobal ? DESK_AUDIO == 1 : (wantVRGameAudio ? gameMute : false)
-                let key = "\(wantGlobal)|\(mute)|\(procs)"
-                if key != lastKey {
-                    lastKey = key
-                    stopTap()
-                    current = procs; global = wantGlobal; muteMac = mute
-                    if wantGlobal || !procs.isEmpty { startTap(procs) }
+                if global {
+                    let v = MacSystemState.shared.volume()
+                    let g: Float = v.muted ? 0.0 : pow(max(0.0, min(1.0, v.vol)), 1.35)
+                    gainLock.lock(); targetGain = g; gainLock.unlock()
+                } else {
+                    gainLock.lock(); targetGain = 1.0; gainLock.unlock()
                 }
-                checkSilence()
-                sleep(1)
+                if tick % 10 == 0 {
+                    WayvrConfig.shared.pollConfigFile()
+                    // Only tap/mute Wine audio when a VR game is actually active and a Quest is connected
+                    // (never hijack/mute desktop-mode games while the VR server idles in the background!).
+                    let inVRGame = gameActive() && questConnected()
+                    let wantGlobal = (!inVRGame && DESK_AUDIO != 0 && deskActive()) || (inVRGame && DESK_AUDIO != 0 && !Vigia.shared.on)
+                    let wantVRGameAudio = inVRGame && gameEnabled && !Vigia.shared.on
+                    let wantRecAudio = inVRGame && VRRecorder.shared.wantsGameAudio && !Vigia.shared.on
+                    let procs = wantGlobal ? [] : ((wantVRGameAudio || wantRecAudio) ? wineProcesses() : [])   // (Modo Centinela: el sonido queda en la Mac)
+                    let exclude = wantGlobal ? selfAudioProcesses() : []
+                    let mute = wantGlobal ? DESK_AUDIO == 1 : (wantVRGameAudio ? gameMute : false)
+                    let key = "\(wantGlobal)|\(mute)|\(procs)|\(exclude)"
+                    if key != lastKey {
+                        lastKey = key
+                        stopTap()
+                        current = procs; global = wantGlobal; muteMac = mute
+                        if wantGlobal {
+                            let v = MacSystemState.shared.volume()
+                            let g: Float = v.muted ? 0.0 : pow(max(0.0, min(1.0, v.vol)), 1.35)
+                            gainLock.lock(); targetGain = g; gainLock.unlock()
+                        } else {
+                            gainLock.lock(); targetGain = 1.0; gainLock.unlock()
+                        }
+                        if wantGlobal || !procs.isEmpty { startTap(procs, exclude: exclude) }
+                    }
+                    checkSilence()
+                }
+                tick &+= 1
+                usleep(100_000)
             }
         }
     }
@@ -3461,8 +3519,8 @@ final class AudioTap {
         aggID = AudioObjectID(kAudioObjectUnknown); tapID = AudioObjectID(kAudioObjectUnknown); procID = nil
     }
 
-    private func startTap(_ procs: [AudioObjectID]) {
-        let desc = global ? CATapDescription(stereoGlobalTapButExcludeProcesses: []) : CATapDescription(stereoMixdownOfProcesses: procs)
+    private func startTap(_ procs: [AudioObjectID], exclude: [AudioObjectID] = []) {
+        let desc = global ? CATapDescription(stereoGlobalTapButExcludeProcesses: exclude) : CATapDescription(stereoMixdownOfProcesses: procs)
         desc.uuid = UUID()
         desc.name = "QuestVRBridge"
         desc.isPrivate = true
@@ -3524,11 +3582,15 @@ final class AudioTap {
     private func process(_ inData: UnsafePointer<AudioBufferList>) {
         let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         guard abl.count > 0, let d0 = abl[0].mData else { return }
+        gainLock.lock(); let tgtGain = targetGain; gainLock.unlock()
+        var g = curGain
         var localPeak: Float = 0
         func put(_ l: Float, _ r: Float) {
-            localPeak = max(localPeak, abs(l), abs(r))
-            acc.append(Int16(max(-1, min(1, l)) * 32767))
-            acc.append(Int16(max(-1, min(1, r)) * 32767))
+            g += (tgtGain - g) * 0.004
+            let sl = l * g, sr = r * g
+            localPeak = max(localPeak, abs(sl), abs(sr))
+            acc.append(Int16(max(-1, min(1, sl)) * 32767))
+            acc.append(Int16(max(-1, min(1, sr)) * 32767))
         }
         if interleaved {
             let ch = channels
@@ -3541,6 +3603,7 @@ final class AudioTap {
             let frames = Int(abl[0].mDataByteSize) / 4
             for i in 0..<frames { put(pl[i], pr[i]) }
         }
+        curGain = g
         peakLock.lock(); peak = max(peak, localPeak); peakLock.unlock()
         // Send 5 ms chunks (240 frames @ 48 kHz) instead of 20 ms so Quest's low-latency 20 ms
         // jitter buffer never starves between bursts.
@@ -3589,6 +3652,7 @@ struct LobbyQuad { var corners: [SIMD4<Float>]; let texture: MTLTexture }
 @available(macOS 13.0, *)
 final class DesktopCapture: NSObject, SCStreamOutput {
     private var stream: SCStream?
+    private var lastCfg: SCStreamConfiguration?
     private let lock = NSLock()
     private var latest: CVPixelBuffer?
     private(set) var bounds = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -3596,7 +3660,16 @@ final class DesktopCapture: NSObject, SCStreamOutput {
     var failed: String?
     var onFrame: ((CVPixelBuffer) -> Void)?
     var displayID: CGDirectDisplayID = CGMainDisplayID()
+    var targetFps: Int = 0
     private var tries = 0
+
+    func setFps(_ fps: Int) {
+        let clamped = max(10, min(60, fps))
+        targetFps = clamped
+        guard let s = stream, let cfg = lastCfg else { return }
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clamped))
+        s.updateConfiguration(cfg) { _ in }
+    }
 
     private static var requestedAccess = false
 
@@ -3632,9 +3705,11 @@ final class DesktopCapture: NSObject, SCStreamOutput {
             cfg.width = max(2, Int(pixW * capScale) & ~1)
             cfg.height = max(2, Int(pixH * capScale) & ~1)
             cfg.pixelFormat = kCVPixelFormatType_32BGRA
-            cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(DESK_FPS))
+            let effFps = targetFps > 0 ? targetFps : DESK_FPS
+            cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effFps))
             cfg.showsCursor = true
             cfg.queueDepth = 4
+            lastCfg = cfg
             let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: cfg, delegate: nil)
             do {
                 try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -3752,10 +3827,15 @@ final class DeskEncoder {
         let srcW = CVPixelBufferGetWidth(rawPb), srcH = CVPixelBufferGetHeight(rawPb)
         var pb = rawPb
         var pw = srcW, ph = srcH
-        if max(srcW, srcH) > DESK_MAX_W {
-            let k = Double(DESK_MAX_W) / Double(max(srcW, srcH))
-            let tw = max(64, Int(Double(srcW) * k) & ~1)
-            let th = max(64, Int(Double(srcH) * k) & ~1)
+        Self.regLock.lock(); let inGame = Self.vrGameActive; Self.regLock.unlock()
+        // While a VR game is running, cap floating desktop/window streams to 1920px max edge
+        // (and >=128 even dimensions) so Quest Pro's Qualcomm Venus VPU has plenty of macroblock
+        // headroom for concurrent VRChat + multiple floating Mac windows without HW_OVERLOAD.
+        let maxEdge = inGame ? min(DESK_MAX_W, 1920) : DESK_MAX_W
+        if max(srcW, srcH) > maxEdge || srcW < 128 || srcH < 128 || (srcW & 1) != 0 || (srcH & 1) != 0 {
+            let k = max(srcW, srcH) > maxEdge ? Double(maxEdge) / Double(max(srcW, srcH)) : 1.0
+            let tw = max(128, Int(Double(srcW) * k) & ~1)
+            let th = max(128, Int(Double(srcH) * k) & ~1)
             if let scaled = scaler.scale(rawPb, to: tw, height: th) {
                 pb = scaled; pw = tw; ph = th
             }
@@ -3912,7 +3992,9 @@ final class WindowStream: NSObject, SCStreamOutput {
     let id: UInt32
     let encoder: DeskEncoder
     private var stream: SCStream?
+    private var lastWin: SCWindow?
     private var size = CGSize.zero
+    private var targetFps: Int = 0
     private let queue = DispatchQueue(label: "ventana-captura", qos: .userInteractive)
 
     init(id: UInt32, send: @escaping (Data) -> Void) {
@@ -3920,7 +4002,7 @@ final class WindowStream: NSObject, SCStreamOutput {
         encoder = DeskEncoder(send: send, streamId: id, bitrate: 12_000_000)
     }
 
-    private static func config(_ w: SCWindow) -> SCStreamConfiguration {
+    private static func config(_ w: SCWindow, fps: Int) -> SCStreamConfiguration {
         let cfg = SCStreamConfiguration()
         var scale = 2.0
         if let m = CGDisplayCopyDisplayMode(CGMainDisplayID()), m.width > 0 { scale = Double(m.pixelWidth) / Double(m.width) }
@@ -3931,16 +4013,25 @@ final class WindowStream: NSObject, SCStreamOutput {
         cfg.width = max(64, Int(pw) & ~1)
         cfg.height = max(64, Int(ph) & ~1)
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(DESK_FPS))
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps > 0 ? fps : DESK_FPS))
         cfg.showsCursor = true
         cfg.queueDepth = 4
         if #available(macOS 14.0, *) { cfg.ignoreShadowsSingleWindow = true }
         return cfg
     }
 
-    func start(_ w: SCWindow) {
+    func setFps(_ fps: Int) {
+        let clamped = max(10, min(60, fps))
+        targetFps = clamped
+        guard let s = stream, let w = lastWin else { return }
+        s.updateConfiguration(Self.config(w, fps: clamped)) { _ in }
+    }
+
+    func start(_ w: SCWindow, fps: Int = 0) {
+        lastWin = w
         size = w.frame.size
-        let s = SCStream(filter: SCContentFilter(desktopIndependentWindow: w), configuration: Self.config(w), delegate: nil)
+        if fps > 0 { targetFps = max(10, min(60, fps)) }
+        let s = SCStream(filter: SCContentFilter(desktopIndependentWindow: w), configuration: Self.config(w, fps: targetFps), delegate: nil)
         do { try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) }
         catch { print("[ventanas] Error: \(error.localizedDescription)"); return }
         stream = s
@@ -3949,9 +4040,10 @@ final class WindowStream: NSObject, SCStreamOutput {
 
     /// Si la ventana cambió de tamaño en la Mac, la captura se adapta
     func update(_ w: SCWindow) {
+        lastWin = w
         guard let s = stream, abs(w.frame.width - size.width) > 1 || abs(w.frame.height - size.height) > 1 else { return }
         size = w.frame.size
-        s.updateConfiguration(Self.config(w)) { _ in }
+        s.updateConfiguration(Self.config(w, fps: targetFps)) { _ in }
     }
 
     func stop() { stream?.stopCapture(completionHandler: nil); stream = nil }
@@ -4241,6 +4333,7 @@ final class Lobby {
     private var deskCV: [CVMetalTexture] = []
     private var deskAspect: Float = 16.0 / 9.0
     private var mouseDown = false
+    private var mouseBtn = 0
     private var lastMouse = CGPoint(x: -1, y: -1)
     private var axWarned = false
     private let scriptDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
@@ -4432,9 +4525,15 @@ final class Lobby {
             tongueCalActive = calTxt.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
         }
         VRRecorder.shared.pollConfigFile()
+        WayvrConfig.shared.pollConfigFile()
+        let macBat = MacSystemState.shared.battery()
+        let macVol = MacSystemState.shared.volume()
         let obj: [String: Any] = ["type": "lobby2d", "obelisk": env["OBELISK_VR_HOST"] == "1",
                                   "tongueCal": tongueCalActive,
                                   "rec": VRRecorder.shared.statusDict(),
+                                  "wayvr": WayvrConfig.shared.statusDict(),
+                                  "macBat": macBat.pct, "macChg": macBat.charging,
+                                  "macVol": Int((macVol.vol * 100).rounded()), "macMuted": macVol.muted,
                                   "remoteHud": remoteHud, "remoteHudRev": remoteHudRev,
                                   "remoteFrameGen": remoteFrameGen, "remoteFrameGenRev": remoteFrameGenRev,
                                   "remoteCableOnly": remoteCableOnly, "remoteCableOnlyRev": remoteCableOnlyRev,
@@ -4480,6 +4579,7 @@ final class Lobby {
     // Otras pantallas de la Mac (monitor físico conectado): cada una en su ventana del Quest
     private static let displayBit: UInt32 = 0x4000_0000
     private var dispStreams: [UInt32: (AnyObject, DeskEncoder)] = [:]
+    private var winFpsOverrides: [UInt32: Int] = [:]
     private static func isDisplay(_ sid: UInt32) -> Bool { sid & displayBit != 0 && sid != VirtualMonitor.streamId }
     private static func displayID(_ sid: UInt32) -> CGDirectDisplayID { sid & ~displayBit }
 
@@ -4514,6 +4614,7 @@ final class Lobby {
         let enc = DeskEncoder(send: { [weak self] d in self?.sendNative(d) }, streamId: sid, bitrate: 20_000_000)
         let c = DesktopCapture()
         c.displayID = dispRemap[sid] ?? Self.displayID(sid)
+        if let fps = winFpsOverrides[sid] { c.targetFps = fps }
         c.onFrame = { pb in enc.encode(pb) }
         c.start()
         dispStreams[sid] = (c, enc)
@@ -4540,6 +4641,7 @@ final class Lobby {
         (monCapture as? DesktopCapture)?.stop()
         let c = DesktopCapture()
         c.displayID = monitor.displayID
+        if let fps = winFpsOverrides[VirtualMonitor.streamId] { c.targetFps = fps }
         let enc = monEncoder!
         c.onFrame = { pb in enc.encode(pb) }
         c.start()
@@ -4684,7 +4786,7 @@ final class Lobby {
         guard #available(macOS 13.0, *), winStreams[sid] == nil, let w = scWins[sid] as? SCWindow else { return }
         let st = WindowStream(id: sid, send: { [weak self] d in self?.sendNative(d) })
         winStreams[sid] = st
-        st.start(w)
+        st.start(w, fps: winFpsOverrides[sid] ?? 0)
         print("[ventanas] Mostrando en el Quest: \(w.owningApplication?.applicationName ?? "?") — \(w.title ?? "")")
     }
 
@@ -4715,7 +4817,11 @@ final class Lobby {
             monEncoder?.setBitrate(mb * 1_000_000)
             if restart && desktopOn { toggleDesktop(); toggleDesktop() }   // la captura arranca de nuevo con lo elegido
             print("[escritorio] Ajustes: hasta \(mw) px · \(f) cuadros/s · \(mb) Mbps")
-            if let a = m.audio { DESK_AUDIO = a == "quest" ? 1 : a == "both" ? 2 : 0 }
+            if let a = m.audio {
+                let da = a == "quest" ? 1 : a == "both" ? 2 : 0
+                DESK_AUDIO = da
+                WayvrConfig.shared.applyFromQuest(enabled: nil, watchHand: nil, shortcut: nil, opacity: nil, curve: nil, deskAudio: da)
+            }
             last2D = ""
         case "settings":
             // Juegos VR: se aplican reiniciando el servidor, eso lo hace la app de la Mac
@@ -4768,25 +4874,47 @@ final class Lobby {
                 depth3D.setWindow(sid, false)
             }
         case "wmouse":
+            let btn = m.btn ?? 0
+            let sx = m.scrollX ?? 0
             if m.id == VirtualMonitor.streamId, let u = m.u, let v = m.v, monitor.displayID != 0 {
                 focusedWin = 0
                 let b = CGDisplayBounds(monitor.displayID)
                 postMouse(CGPoint(x: b.minX + CGFloat(min(max(u, 0), 1)) * b.width, y: b.minY + CGFloat(min(max(v, 0), 1)) * b.height),
-                          down: m.down, scroll: m.scroll ?? 0)
+                          down: m.down, btn: btn, scroll: m.scroll ?? 0, scrollX: sx)
                 return
             }
             if let sid = m.id, Self.isDisplay(sid), let u = m.u, let v = m.v {
                 focusedWin = 0
                 let b = CGDisplayBounds(dispRemap[sid] ?? Self.displayID(sid))
                 postMouse(CGPoint(x: b.minX + CGFloat(min(max(u, 0), 1)) * b.width, y: b.minY + CGFloat(min(max(v, 0), 1)) * b.height),
-                          down: m.down, scroll: m.scroll ?? 0)
+                          down: m.down, btn: btn, scroll: m.scroll ?? 0, scrollX: sx)
                 return
             }
             guard let sid = m.id, let u = m.u, let v = m.v, let mw = macWins.first(where: { $0.id == sid }),
                   let fr = windowFrame(sid) else { return }
             if focusedWin != sid || m.down == true { focusedWin = sid; focusWindow(mw, fr) }
             let p = CGPoint(x: fr.minX + CGFloat(min(max(u, 0), 1)) * fr.width, y: fr.minY + CGFloat(min(max(v, 0), 1)) * fr.height)
-            postMouse(p, down: m.down, scroll: m.scroll ?? 0)
+            postMouse(p, down: m.down, btn: btn, scroll: m.scroll ?? 0, scrollX: sx)
+        case "winfps":
+            guard #available(macOS 13.0, *), let sid = m.id, let rawFps = m.fps else { return }
+            let fps = max(10, min(60, rawFps))
+            winFpsOverrides[sid] = fps
+            if sid == VirtualMonitor.streamId {
+                (monCapture as? DesktopCapture)?.setFps(fps)
+            } else if Self.isDisplay(sid) {
+                (dispStreams[sid]?.0 as? DesktopCapture)?.setFps(fps)
+            } else {
+                (winStreams[sid] as? WindowStream)?.setFps(fps)
+            }
+        case "xstest":
+            sendXSToast(title: "XSOverlay Notifications Active", content: "UDP 42069 listener ready for VRCX, Discord relays & macOS events.", app: "Obelisk FX", timeout: 4.0, opacity: 0.96)
+        case "scanwins":
+            winScanAt = DispatchTime.now().uptimeNanoseconds
+            scanWindows()
+            DispatchQueue.main.async {
+                let l = self.displayList()
+                self.queue.async { self.displays = l; self.last2D = "" }
+            }
         case "launch":
             if let id = m.game, let g = games.first(where: { $0.id == id }) { launch(g) }
         case "report":     // «Algo anda mal» en el Quest: VRmin Host junta los registros
@@ -4804,7 +4932,7 @@ final class Lobby {
             last2D = ""
         case "mouse":
             focusedWin = 0
-            if let u = m.u, let v = m.v { mouse(min(max(u, 0), 1), min(max(v, 0), 1), down: m.down, scroll: m.scroll ?? 0) }
+            if let u = m.u, let v = m.v { mouse(min(max(u, 0), 1), min(max(v, 0), 1), down: m.down, btn: m.btn ?? 0, scroll: m.scroll ?? 0, scrollX: m.scrollX ?? 0) }
         default: break
         }
     }
@@ -4816,6 +4944,75 @@ final class Lobby {
         if isNative() { sendText("{\"type\":\"panels\",\"lobby\":false}") }
     }
     private func sendText(_ t: String) { var d = Data([3]); d.append(Data(t.utf8)); sendNative(d) }
+
+    func sendXSToast(title: String, content: String, app: String = "Obelisk FX", timeout: Double = 3.5, opacity: Double = 0.95) {
+        guard isNative(), WayvrConfig.shared.notificationsEnabled else { return }
+        let payload: [String: Any] = [
+            "type": "xstoast",
+            "title": String(title.prefix(120)),
+            "content": String(content.prefix(260)),
+            "app": String(app.prefix(48)),
+            "timeout": max(1.5, min(12.0, timeout)),
+            "opacity": max(0.35, min(1.0, opacity))
+        ]
+        if let d = try? JSONSerialization.data(withJSONObject: payload),
+           let s = String(data: d, encoding: .utf8) {
+            sendText(s)
+        }
+    }
+
+    private func startXSOverlayNotificationListener() {
+        let port = UInt16(env["VR_XSOVERLAY_PORT"] ?? "") ?? 42069
+        Thread.detachNewThread { [weak self] in
+            let s = socket(AF_INET, SOCK_DGRAM, 0)
+            guard s >= 0 else { return }
+            defer { close(s) }
+            var one: Int32 = 1
+            setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &one, socklen_t(MemoryLayout<Int32>.size))
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0 else {
+                print("[xsoverlay] Could not bind UDP 127.0.0.1:\(port) (errno=\(errno))")
+                return
+            }
+            print("[xsoverlay] Notification API listening on UDP 127.0.0.1:\(port) (VRCX / XSOverlay compatible)")
+            var buf = [UInt8](repeating: 0, count: 8192)
+            while true {
+                let n = recv(s, &buf, buf.count, 0)
+                if n <= 0 { usleep(50_000); continue }
+                let data = Data(buf.prefix(n))
+                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                let msgType = (obj["messageType"] as? Int) ?? 1
+                guard msgType == 1 else { continue } // 1 = Notification Popup
+                func stripTags(_ raw: String) -> String {
+                    raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                let rawTitle = stripTags((obj["title"] as? String) ?? "")
+                let rawContent = stripTags((obj["content"] as? String) ?? "")
+                guard !rawTitle.isEmpty || !rawContent.isEmpty else { continue }
+                let app = stripTags((obj["sourceApp"] as? String) ?? "Notification")
+                let timeout = (obj["timeout"] as? Double) ?? Double((obj["timeout"] as? Int) ?? 4)
+                let opacity = (obj["opacity"] as? Double) ?? 0.95
+                self?.sendXSToast(
+                    title: rawTitle.isEmpty ? app : rawTitle,
+                    content: rawContent,
+                    app: app.isEmpty ? "Notification" : app,
+                    timeout: timeout > 0 ? timeout : 3.5,
+                    opacity: opacity > 0 ? opacity : 0.95
+                )
+            }
+        }
+    }
 
     init(device: MTLDevice, shared: Shared) {
         self.device = device
@@ -4830,6 +5027,7 @@ final class Lobby {
         deskEncoder = DeskEncoder(send: { [weak self] d in self?.sendNative(d) }, bitrate: DESK_MBPS * 1_000_000)
         depth3D = Depth3D(dataDir: dataDir, send: { [weak self] d in self?.sendNative(d) })
         DeskEncoder.depthHook = { [weak self] pb, sid in self?.depth3D.submit(pb, sid: sid) }
+        startXSOverlayNotificationListener()
     }
 
     // MARK: Juegos
@@ -5147,7 +5345,7 @@ final class Lobby {
         }
     }
 
-    private func mouse(_ u: Float, _ v: Float, down: Bool?, scroll: Float) {
+    private func mouse(_ u: Float, _ v: Float, down: Bool?, btn: Int = 0, scroll: Float, scrollX: Float = 0) {
         guard #available(macOS 13.0, *), let cap = capture as? DesktopCapture else { return }
         if !axWarned {
             axWarned = true
@@ -5157,10 +5355,10 @@ final class Lobby {
             }
         }
         let b = cap.bounds
-        postMouse(CGPoint(x: b.minX + CGFloat(u) * b.width, y: b.minY + CGFloat(v) * b.height), down: down, scroll: scroll)
+        postMouse(CGPoint(x: b.minX + CGFloat(u) * b.width, y: b.minY + CGFloat(v) * b.height), down: down, btn: btn, scroll: scroll, scrollX: scrollX)
     }
 
-    private func postMouse(_ p: CGPoint, down: Bool?, scroll: Float) {
+    private func postMouse(_ p: CGPoint, down: Bool?, btn: Int = 0, scroll: Float, scrollX: Float = 0) {
         if !axWarned {
             axWarned = true
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -5169,14 +5367,38 @@ final class Lobby {
             }
         }
         var type: CGEventType? = nil
-        if let down { type = down ? .leftMouseDown : .leftMouseUp; mouseDown = down }
-        else if abs(p.x - lastMouse.x) > 1 || abs(p.y - lastMouse.y) > 1 { type = mouseDown ? .leftMouseDragged : .mouseMoved }
+        var cgBtn: CGMouseButton = .left
+        if let down {
+            if btn == 1 {
+                type = down ? .rightMouseDown : .rightMouseUp
+                cgBtn = .right
+            } else if btn == 2 {
+                type = down ? .otherMouseDown : .otherMouseUp
+                cgBtn = .center
+            } else {
+                type = down ? .leftMouseDown : .leftMouseUp
+                cgBtn = .left
+            }
+            mouseDown = down
+            if down { mouseBtn = btn } else { mouseBtn = 0 }
+        } else if abs(p.x - lastMouse.x) > 1 || abs(p.y - lastMouse.y) > 1 {
+            if mouseDown {
+                if mouseBtn == 1 { type = .rightMouseDragged; cgBtn = .right }
+                else if mouseBtn == 2 { type = .otherMouseDragged; cgBtn = .center }
+                else { type = .leftMouseDragged; cgBtn = .left }
+            } else {
+                type = .mouseMoved
+            }
+        }
         if let type {
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: cgBtn)
+            if cgBtn == .center { ev?.setIntegerValueField(.mouseEventButtonNumber, value: 2) }
+            ev?.post(tap: .cghidEventTap)
             lastMouse = p
         }
-        if abs(scroll) > 0.25 {
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(scroll * 18), wheel2: 0, wheel3: 0)?
+        if abs(scroll) > 0.1 || abs(scrollX) > 0.1 {
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                    wheel1: Int32(scroll * 18), wheel2: Int32(scrollX * 18), wheel3: 0)?
                 .post(tap: .cghidEventTap)
         }
     }
@@ -7318,11 +7540,35 @@ final class Typing {
 
     private static let codes: [String: CGKeyCode] = [
         "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "fdelete": 117,
-        "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119,
+        "left": 123, "right": 124, "down": 125, "up": 126, "home": 115, "end": 119, "pgup": 116, "pgdn": 121,
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
         "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46]
 
+    private static func postAuxKey(_ nxKey: Int) {
+        for down in [true, false] {
+            let flags = NSEvent.ModifierFlags(rawValue: down ? 0xa00 : 0xb00)
+            let data1 = (nxKey << 16) | ((down ? 0xa : 0xb) << 8)
+            if let ev = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: flags,
+                                           timestamp: 0, windowNumber: 0, context: nil,
+                                           subtype: 8, data1: data1, data2: -1),
+               let cg = ev.cgEvent {
+                cg.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
     static func post(text: String?, key: String?, mods: [String]) {
+        if let key {
+            switch key {
+            case "volup": MacSystemState.shared.nudgeVolume(0.06); return
+            case "voldown": MacSystemState.shared.nudgeVolume(-0.06); return
+            case "mute": MacSystemState.shared.toggleMute(); return
+            case "playpause": postAuxKey(16); return   // NX_KEYTYPE_PLAY
+            case "next": postAuxKey(17); return        // NX_KEYTYPE_NEXT
+            case "prev": postAuxKey(18); return        // NX_KEYTYPE_PREVIOUS
+            default: break
+            }
+        }
         var flags: CGEventFlags = []
         for m in mods {
             switch m { case "cmd": flags.insert(.maskCommand); case "shift": flags.insert(.maskShift)
@@ -7347,6 +7593,195 @@ final class Typing {
     }
 }
 
+// MARK: - WayVR Mac System Telemetry (Battery + Volume) & Synced Overlay Config
+final class MacSystemState {
+    static let shared = MacSystemState()
+    private let lock = NSLock()
+    private var batAt: UInt64 = 0
+    private var cachedBat: (pct: Int, charging: Bool) = (-1, false)
+    private var volAt: UInt64 = 0
+    private var cachedVol: (vol: Float, muted: Bool) = (0.5, false)
+
+    func battery() -> (pct: Int, charging: Bool) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        if now - batAt < 5_000_000_000 && batAt != 0 {
+            let r = cachedBat; lock.unlock(); return r
+        }
+        lock.unlock()
+        var pct = -1
+        var charging = false
+        if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
+            for ps in list {
+                if let desc = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+                   let cur = desc[kIOPSCurrentCapacityKey as String] as? Int,
+                   let maxC = desc[kIOPSMaxCapacityKey as String] as? Int, maxC > 0 {
+                    pct = max(0, min(100, (cur * 100) / maxC))
+                    let state = desc[kIOPSPowerSourceStateKey as String] as? String
+                    let isChg = desc[kIOPSIsChargingKey as String] as? Bool ?? false
+                    charging = isChg || state == (kIOPSACPowerValue as String)
+                    break
+                }
+            }
+        }
+        lock.lock(); cachedBat = (pct, charging); batAt = now; lock.unlock()
+        return (pct, charging)
+    }
+
+    private func defaultOutputDevice() -> AudioObjectID {
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        return caRead(sys, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(kAudioObjectUnknown)) ?? AudioObjectID(kAudioObjectUnknown)
+    }
+
+    func volume() -> (vol: Float, muted: Bool) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        if now - volAt < 120_000_000 && volAt != 0 {
+            let r = cachedVol; lock.unlock(); return r
+        }
+        lock.unlock()
+        let dev = defaultOutputDevice()
+        var v: Float = 0.5
+        var muted = false
+        if dev != kAudioObjectUnknown {
+            if let s: Float32 = caRead(dev, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, Float32(0), scope: kAudioDevicePropertyScopeOutput) {
+                v = max(0, min(1, s))
+            } else if let s: Float32 = caRead(dev, kAudioDevicePropertyVolumeScalar, Float32(0), scope: kAudioDevicePropertyScopeOutput) {
+                v = max(0, min(1, s))
+            }
+            if let m: UInt32 = caRead(dev, kAudioDevicePropertyMute, UInt32(0), scope: kAudioDevicePropertyScopeOutput) {
+                muted = m != 0
+            }
+        }
+        lock.lock(); cachedVol = (v, muted); volAt = now; lock.unlock()
+        return (v, muted)
+    }
+
+    func setVolume(_ vol: Float?, muted: Bool?) {
+        let dev = defaultOutputDevice()
+        guard dev != kAudioObjectUnknown else { return }
+        if let vol {
+            var v = Float32(max(0, min(1, vol)))
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+            if AudioObjectHasProperty(dev, &addr) {
+                AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &v)
+            } else {
+                var a2 = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                                    mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+                AudioObjectSetPropertyData(dev, &a2, 0, nil, UInt32(MemoryLayout<Float32>.size), &v)
+            }
+        }
+        if let muted {
+            var m: UInt32 = muted ? 1 : 0
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+                                                  mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &m)
+        }
+        lock.lock(); volAt = 0; lock.unlock()
+    }
+
+    func nudgeVolume(_ delta: Float) {
+        let cur = volume()
+        setVolume(cur.vol + delta, muted: false)
+    }
+
+    func toggleMute() {
+        let cur = volume()
+        setVolume(nil, muted: !cur.muted)
+    }
+}
+
+final class WayvrConfig {
+    static let shared = WayvrConfig()
+    private let lock = NSLock()
+    private var lastMtime: Date?
+    private var enabled = true
+    private var watchEnabled = true
+    private var watchHand = 0            // 0 = left wrist, 1 = right wrist
+    private var shortcut = "menu2x"      // "menu2x", "y2x", "watchOnly"
+    private var opacity = 100            // 50...100
+    private var curve = 1                // 0 = flat, 1 = subtle, 2 = curved
+    private var deskAudio = 0            // 0 = mac/off, 1 = quest, 2 = both
+    private var notifications = true
+    private var rev = 0
+    var onRequestResend: (() -> Void)?
+
+    var notificationsEnabled: Bool {
+        pollConfigFile()
+        lock.lock()
+        defer { lock.unlock() }
+        return enabled && notifications
+    }
+
+    func pollConfigFile() {
+        let path = "wayvr-config.json"
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let mtime = attrs[.modificationDate] as? Date else { return }
+        lock.lock()
+        if let prev = lastMtime, prev == mtime { lock.unlock(); return }
+        lastMtime = mtime
+        lock.unlock()
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        lock.lock()
+        if let v = o["enabled"] as? Bool { enabled = v }
+        if let v = o["watchEnabled"] as? Bool { watchEnabled = v }
+        if let v = o["watchHand"] as? Int { watchHand = max(0, min(1, v)) }
+        if let v = o["shortcut"] as? String, ["menu2x", "y2x", "watchOnly"].contains(v) { shortcut = v }
+        if let v = o["opacity"] as? Int { opacity = max(50, min(100, v)) }
+        if let v = o["curve"] as? Int { curve = max(0, min(2, v)) }
+        if let v = o["deskAudio"] as? Int {
+            deskAudio = max(0, min(2, v))
+            DESK_AUDIO = deskAudio
+        }
+        if let v = o["notifications"] as? Bool { notifications = v }
+        if let r = o["rev"] as? Int { rev = max(rev, r) } else { rev += 1 }
+        lock.unlock()
+    }
+
+    func applyFromQuest(enabled: Bool?, watchEnabled: Bool? = nil, watchHand: Int?, shortcut: String?, opacity: Int?, curve: Int?, deskAudio: Int?) {
+        lock.lock()
+        if let v = enabled { self.enabled = v }
+        if let v = watchEnabled { self.watchEnabled = v }
+        if let v = watchHand { self.watchHand = max(0, min(1, v)) }
+        if let v = shortcut, ["menu2x", "y2x", "watchOnly"].contains(v) { self.shortcut = v }
+        if let v = opacity { self.opacity = max(50, min(100, v)) }
+        if let v = curve { self.curve = max(0, min(2, v)) }
+        if let v = deskAudio {
+            self.deskAudio = max(0, min(2, v))
+            DESK_AUDIO = self.deskAudio
+        }
+        rev += 1
+        let d: [String: Any] = [
+            "enabled": self.enabled, "watchEnabled": self.watchEnabled, "watchHand": self.watchHand, "shortcut": self.shortcut,
+            "opacity": self.opacity, "curve": self.curve, "deskAudio": self.deskAudio,
+            "notifications": self.notifications, "rev": self.rev
+        ]
+        lock.unlock()
+        if let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: "wayvr-config.json"), options: .atomic)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: "wayvr-config.json"),
+               let m = attrs[.modificationDate] as? Date {
+                lock.lock(); lastMtime = m; lock.unlock()
+            }
+        }
+        var hostMsg = d
+        hostMsg["qvb"] = "wayvr"
+        toHost(hostMsg)
+        onRequestResend?()
+    }
+
+    func statusDict() -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        return [
+            "enabled": enabled, "watchEnabled": watchEnabled, "watchHand": watchHand, "shortcut": shortcut,
+            "opacity": opacity, "curve": curve, "deskAudio": deskAudio, "rev": rev
+        ]
+    }
+}
+
 /// Un pedido para VRmin Host (la app de la Mac escucha en el puerto 9102)
 func toHost(_ o: [String: Any]) {
     guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
@@ -7361,7 +7796,7 @@ func toHost(_ o: [String: Any]) {
 struct InMsg: Decodable {
     let type: String; let id: UInt32?; let views: [InView]?; let msg: String?; let xr: [Float]?
     // Ventana 2D del Quest
-    let mode: String?; let game: String?; let on: Bool?; let u: Float?; let v: Float?; let down: Bool?; let scroll: Float?
+    let mode: String?; let game: String?; let on: Bool?; let u: Float?; let v: Float?; let down: Bool?; let btn: Int?; let scroll: Float?; let scrollX: Float?
     let w: Int?; let h: Int?
     let eye: Int?; let eyeH: Int?; let fps: Int?; let mbps: Int?; let maxw: Int?; let audioMac: Bool?; let audio: String?
     let fov: String?   // foveated encoding: "nivel,centro,cx izq,cx der,cy"
@@ -7381,6 +7816,10 @@ struct InMsg: Decodable {
     // Direct Mac VR gameplay recording (synced between Quest GameMenuUi & Obelisk VR)
     let recAction: String?; let recRes: String?; let recFps: Int?; let recMbps: Int?
     let recView: String?; let recCodec: String?; let recAudio: Bool?; let recMic: Bool?; let recHud: Bool?
+    // WayVR in-game desktop overlay & wristwatch settings + Mac volume control
+    let wayvrEnabled: Bool?; let wayvrWatchEnabled: Bool?; let wayvrWatchHand: Int?; let wayvrShortcut: String?
+    let wayvrOpacity: Int?; let wayvrCurve: Int?; let wayvrDeskAudio: Int?
+    let macVol: Float?; let macMuted: Bool?
     // Tier 2 Quest telemetry uplink (vstats / LTR ack)
     let shown: Int?; let missed: Int?; let fecOk: Int?; let fecBad: Int?
     let leadMs: Double?; let decMs: Double?; let netMs: Double?; let periodMs: Double?; let latMs: Double?; let dispFps: Double?; let ltrAck: UInt32?
@@ -9435,17 +9874,35 @@ func handleQuestMessage(_ line: Data, fromWeb: Bool = false) {
             mic: m.recMic,
             hud: m.recHud
         )
+        if m.recAction == "start" {
+            renderQueue.async { renderer.lobby?.sendXSToast(title: "Recording Started", content: "Saving VR gameplay directly to Mac.", app: "Obelisk FX", timeout: 2.5) }
+        } else if m.recAction == "stop" {
+            renderQueue.async { renderer.lobby?.sendXSToast(title: "Recording Saved", content: "Finished recording MP4 to your Mac folder.", app: "Obelisk FX", timeout: 3.0) }
+        }
     } else if m.type == "record" {   // ajustes rápidos del visor: VRmin Host empieza o termina la grabación
         print("[grabar] \(m.on == true ? "empezar" : "parar")")
         VRRecorder.shared.applyFromQuest(
             action: m.on == true ? "start" : "stop",
             res: nil, fps: nil, mbps: nil, view: nil, codec: nil, audio: nil, mic: nil
         )
+    } else if m.type == "wayvr" {
+        WayvrConfig.shared.applyFromQuest(
+            enabled: m.wayvrEnabled,
+            watchEnabled: m.wayvrWatchEnabled,
+            watchHand: m.wayvrWatchHand,
+            shortcut: m.wayvrShortcut,
+            opacity: m.wayvrOpacity,
+            curve: m.wayvrCurve,
+            deskAudio: m.wayvrDeskAudio
+        )
+    } else if m.type == "macvol" {
+        MacSystemState.shared.setVolume(m.macVol, muted: m.macMuted)
+        renderQueue.async { renderer.lobby?.requestResend() }
     } else if m.type == "kb" {
         Typing.post(text: m.text, key: m.k, mods: m.mods ?? [])
     } else if m.type == "winkey", let id = m.id {
         renderQueue.async { renderer.lobby?.requestWinKey(id) }
-    } else if ["launch", "report", "quitgame", "desk", "mouse", "win", "wmouse", "wsize", "monitor", "depth3d", "deskcfg", "settings", "deskdisp", "dispswap"].contains(m.type) {
+    } else if ["launch", "report", "quitgame", "desk", "mouse", "win", "wmouse", "wsize", "monitor", "depth3d", "deskcfg", "settings", "deskdisp", "dispswap", "scanwins"].contains(m.type) {
         renderQueue.async { renderer.lobby?.handle2D(m) }
     } else if m.type == "pose", let id = m.id, let vs = m.views {
         DisplayLock.shared.notePoseArrival()
@@ -9464,10 +9921,227 @@ func handleQuestMessage(_ line: Data, fromWeb: Bool = false) {
     }
 }
 
+// MARK: - ALVR v20.14.1 Bridge (Apple Vision Pro & Universal ALVR Headsets)
+final class ALVRLink {
+    private let lock = NSLock()
+    private let sendQ = DispatchQueue(label: "alvr.send", qos: .userInteractive)
+    private var proc: Process?
+    private var listenFD: Int32 = -1
+    private var clientFD: Int32 = -1
+    private var _connected = false
+    private var _displayName = ""
+    private var _peerIP = ""
+    private var lastCmdMtime: Date?
+    private var pendingVideo = false
+
+    var isConnected: Bool { lock.lock(); defer { lock.unlock() }; return _connected }
+    var onConnect: (() -> Void)?
+
+    func start(handler: @escaping (Data) -> Void) {
+        guard env["VR_ALVR"] == "1" else { return }
+        let selfURL = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        let bridgeURL = selfURL.appendingPathComponent("ObeliskALVRBridge")
+        guard FileManager.default.isExecutableFile(atPath: bridgeURL.path) else {
+            print("[alvr] ObeliskALVRBridge helper not found at \(bridgeURL.path)")
+            return
+        }
+
+        // Bind an ephemeral loopback TCP listener so ObeliskALVRBridge connects with zero port conflicts
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { return }
+        var one: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bindOk = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            }
+        }
+        guard bindOk, Darwin.listen(s, 2) == 0 else { Darwin.close(s); return }
+        var bound = sockaddr_in()
+        var blen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(s, $0, &blen)
+            }
+        }
+        let port = UInt16(bigEndian: bound.sin_port)
+        lock.lock(); listenFD = s; lock.unlock()
+
+        let p = Process()
+        p.executableURL = bridgeURL
+        var args = [
+            "--ipc-port", "\(port)",
+            "--eye-w", "\(EYE)",
+            "--eye-h", "\(EYE_H)",
+            "--fps", "\(FPS)",
+            "--mbps", "\(BITRATE / 1_000_000)",
+            "--codec", (env["VR_CODEC"] ?? "hevc")
+        ]
+        if env["VR_TRANSPORT"]?.lowercased() == "tcp" { args.append("--tcp") }
+        if env["VR_ALVR_AUTO_TRUST"] == "0" { args.append("--no-auto-trust") }
+        if let ip = env["VR_ALVR_IP"], !ip.isEmpty { args += ["--target-ip", ip] }
+        p.arguments = args
+        do {
+            try p.run()
+            lock.lock(); proc = p; lock.unlock()
+            print("[alvr] Started ObeliskALVRBridge (PID \(p.processIdentifier), IPC 127.0.0.1:\(port))")
+        } catch {
+            print("[alvr] Failed to spawn ObeliskALVRBridge: \(error.localizedDescription)")
+            Darwin.close(s)
+            return
+        }
+
+        Thread.detachNewThread { [weak self] in
+            guard let self else { return }
+            let cfd = Darwin.accept(s, nil, nil)
+            guard cfd >= 0 else { return }
+            var nd: Int32 = 1
+            setsockopt(cfd, Int32(IPPROTO_TCP), TCP_NODELAY, &nd, socklen_t(MemoryLayout<Int32>.size))
+            self.lock.lock(); self.clientFD = cfd; self.lock.unlock()
+
+            var hdr = [UInt8](repeating: 0, count: 4)
+            while self.readExact(cfd, &hdr, 4) {
+                let len = Int(UInt32(hdr[0]) << 24 | UInt32(hdr[1]) << 16 | UInt32(hdr[2]) << 8 | UInt32(hdr[3]))
+                if len <= 0 || len > 16 * 1024 * 1024 { break }
+                var buf = [UInt8](repeating: 0, count: len)
+                if !self.readExact(cfd, &buf, len) { break }
+                let tag = buf[0]
+                let body = Data(buf[1...])
+                if tag == 0x10 {
+                    handler(body)
+                } else if tag == 0x11 {
+                    self.handleStatus(body)
+                }
+            }
+            self.lock.lock()
+            let was = self._connected
+            self._connected = false
+            self.clientFD = -1
+            self.lock.unlock()
+            Darwin.close(cfd)
+            if was {
+                toHost(["qvb": "alvr", "event": "disconnected"])
+            }
+        }
+    }
+
+    func stop() {
+        lock.lock()
+        let p = proc; proc = nil
+        let cfd = clientFD; clientFD = -1
+        let lfd = listenFD; listenFD = -1
+        _connected = false
+        lock.unlock()
+        if cfd >= 0 { Darwin.close(cfd) }
+        if lfd >= 0 { Darwin.close(lfd) }
+        if let p, p.isRunning { p.terminate() }
+    }
+
+    private func handleStatus(_ body: Data) {
+        guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let ev = obj["event"] as? String else { return }
+        if ev == "connected" {
+            let name = (obj["displayName"] as? String) ?? "ALVR Headset"
+            let ip = (obj["ip"] as? String) ?? ""
+            lock.lock(); _connected = true; _displayName = name; _peerIP = ip; lock.unlock()
+            print("[alvr] Connected: \(name) (\(ip))")
+            onConnect?()
+        } else if ev == "disconnected" {
+            lock.lock(); _connected = false; lock.unlock()
+            print("[alvr] Disconnected")
+        }
+        var msg = obj
+        msg["qvb"] = "alvr"
+        toHost(msg)
+    }
+
+    private func readExact(_ fd: Int32, _ buf: inout [UInt8], _ count: Int) -> Bool {
+        var off = 0
+        while off < count {
+            let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress! + off, count - off) }
+            if n <= 0 { return false }
+            off += n
+        }
+        return true
+    }
+
+    private func writeFrame(tag: UInt8, payload: Data) {
+        lock.lock(); let fd = clientFD; lock.unlock()
+        guard fd >= 0 else { return }
+        var lenBE = UInt32(1 + payload.count).bigEndian
+        var frame = Data(capacity: 5 + payload.count)
+        frame.append(Data(bytes: &lenBE, count: 4))
+        frame.append(tag)
+        frame.append(payload)
+        frame.withUnsafeBytes { raw in
+            var off = 0
+            while off < raw.count {
+                let n = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
+                if n <= 0 { break }
+                off += n
+            }
+        }
+    }
+
+    func sendVideo(_ annexB: Data, poseId: UInt32, isKey: Bool) {
+        guard isConnected else { return }
+        lock.lock()
+        if pendingVideo && !isKey { lock.unlock(); return }
+        pendingVideo = true
+        lock.unlock()
+        sendQ.async { [weak self] in
+            guard let self else { return }
+            defer { self.lock.lock(); self.pendingVideo = false; self.lock.unlock() }
+            var body = Data(capacity: 5 + annexB.count)
+            var pidBE = poseId.bigEndian
+            body.append(Data(bytes: &pidBE, count: 4))
+            body.append(isKey ? 1 : 0)
+            body.append(annexB)
+            self.writeFrame(tag: 0x01, payload: body)
+        }
+    }
+
+    func sendAudio(_ audioPayload: Data) {
+        guard isConnected, audioPayload.count > 8, audioPayload.first == 2 else { return }
+        let body = audioPayload.dropFirst(4) // [rateBE: 4][raw 48kHz stereo i16 PCM]
+        sendQ.async { [weak self] in
+            self?.writeFrame(tag: 0x02, payload: Data(body))
+        }
+    }
+
+    func pollCommandFile() {
+        let path = "alvr-connect.json"
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let mtime = attrs[.modificationDate] as? Date else { return }
+        lock.lock()
+        if let prev = lastCmdMtime, prev == mtime { lock.unlock(); return }
+        lastCmdMtime = mtime
+        lock.unlock()
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        sendQ.async { [weak self] in
+            self?.writeFrame(tag: 0x03, payload: data)
+        }
+    }
+}
+
 let native = NativeLink(shared: shared)
-Link.mirror = { native.send($0) }
+let alvr = ALVRLink()
+Link.mirror = {
+    native.send($0)
+    if $0.first == 2 { alvr.sendAudio($0) }
+}
 Link.videoSink = { annexB, poseId, isKey, isLtrRefresh, ltrToken, elapsed in
-    native.sendVideoUDP(annexB, poseId: poseId, isKey: isKey, isLtrRefresh: isLtrRefresh, ltrToken: ltrToken, elapsedTenths: elapsed)
+    if alvr.isConnected { alvr.sendVideo(annexB, poseId: poseId, isKey: isKey) }
+    let sentQuest = native.isConnected ? native.sendVideoUDP(annexB, poseId: poseId, isKey: isKey, isLtrRefresh: isLtrRefresh, ltrToken: ltrToken, elapsedTenths: elapsed) : false
+    return sentQuest || alvr.isConnected
+}
+alvr.onConnect = {
+    encoder.requestRecovery(preferLtr: false)
 }
 native.onUdpAck = { tok, reqRec in
     if tok != 0 { encoder.acknowledgeLtr(tok) }
@@ -9489,9 +10163,10 @@ native.onConnect = { renderQueue.async { renderer.lobby?.mode2D = false; rendere
 renderer.lobby?.queue = renderQueue
 VRRecorder.shared.isGameActive = { shared.gameActive }
 VRRecorder.shared.onRequestResend = { renderQueue.async { renderer.lobby?.requestResend() } }
+WayvrConfig.shared.onRequestResend = { renderQueue.async { renderer.lobby?.requestResend() } }
 if #available(macOS 14.2, *), let a = audioTap as? AudioTap {
     a.gameActive = { shared.gameActive }
-    a.questConnected = { native.isConnected }
+    a.questConnected = { native.isConnected || alvr.isConnected }
     a.deskActive = { native.isConnected && (renderer.lobby?.mode2D == true || renderer.lobby?.uiInHeadset == true) }
 }
 native.onDisconnect = { renderQueue.async { renderer.lobby?.stopWindows(); renderer.lobby?.stopMonitor() } }
@@ -9505,23 +10180,26 @@ native.onDeskDrop = { p in
 }
 NeptuneShare.start()
 native.start(handler: { handleQuestMessage($0) })
+alvr.start(handler: { handleQuestMessage($0) })
 
 // Micrófono del visor: el Quest graba solo mientras hay un juego abierto (y se le vuelve a avisar si se reconecta)
 let micQueue = DispatchQueue(label: "mic.estado")
 var micSent: Bool? = nil
 native.onConnect = { [prev = native.onConnect] in prev?(); micQueue.async { micSent = nil } }
-atexit { VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput() }
-signal(SIGTERM) { _ in VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput(); _exit(0) }
-signal(SIGINT) { _ in VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput(); _exit(0) }
+atexit { alvr.stop(); VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput() }
+signal(SIGTERM) { _ in alvr.stop(); VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput(); _exit(0) }
+signal(SIGINT) { _ in alvr.stop(); VRRecorder.shared.stopSync(); MicOut.shared.restoreDefaultInput(); _exit(0) }
 let micTimer = DispatchSource.makeTimerSource(queue: micQueue)
 micTimer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
 micTimer.setEventHandler {
     VRRecorder.shared.pollConfigFile()
     VRRecorder.shared.onGameActive(shared.gameActive)
     VRRecorder.shared.tick()
+    alvr.pollCommandFile()
     let in2D = renderer.lobby?.mode2D == true
-    let wantGameMic = MicOut.isEnabled && native.isConnected && shared.gameActive && !in2D
-    let wantAnyMic = (MicOut.isEnabled || VRRecorder.shared.wantsMicAudio) && native.isConnected && shared.gameActive && !in2D
+    let anyHeadset = native.isConnected || alvr.isConnected
+    let wantGameMic = MicOut.isEnabled && anyHeadset && shared.gameActive && !in2D
+    let wantAnyMic = (MicOut.isEnabled || VRRecorder.shared.wantsMicAudio) && anyHeadset && shared.gameActive && !in2D
     MicOut.shared.setSessionActive(wantGameMic)
     if micSent != wantAnyMic, native.isConnected {
         var d = Data([3]); d.append(Data("{\"type\":\"mic\",\"on\":\(wantAnyMic)}".utf8)); native.send(d)
@@ -9566,7 +10244,7 @@ let t0 = DispatchTime.now().uptimeNanoseconds
 let timer = DispatchSource.makeTimerSource(flags: .strict, queue: renderQueue)
 timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / FPS), leeway: .microseconds(500))
 timer.setEventHandler {
-    guard link.isConnected || native.isConnected else { return }
+    guard link.isConnected || native.isConnected || alvr.isConnected else { return }
     // Ventana 2D del Quest: no hay visor que dibujar, solo la lista y el escritorio
     if native.isConnected, let l = renderer.lobby, l.mode2D || l.uiInHeadset {
         l.tick2D(gameActive: shared.gameActive)

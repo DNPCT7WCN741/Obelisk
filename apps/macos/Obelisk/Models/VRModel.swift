@@ -244,6 +244,163 @@ struct VRRecordingStatusUpdate: Sendable {
     let rev: Int
 }
 
+enum VRWayvrWatchHand: Int, CaseIterable, Identifiable, Sendable {
+    case left = 0
+    case right = 1
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .left: "Left Wrist"
+        case .right: "Right Wrist"
+        }
+    }
+}
+
+enum VRWayvrShortcut: String, CaseIterable, Identifiable, Sendable {
+    case doubleTapMenu = "menu2x"
+    case doubleTapY = "y2x"
+    case watchOnly = "watchOnly"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .doubleTapMenu: "Double-Tap Left Menu"
+        case .doubleTapY: "Double-Tap Left Y"
+        case .watchOnly: "Wristwatch Only"
+        }
+    }
+}
+
+enum VRWayvrCurvature: Int, CaseIterable, Identifiable, Sendable {
+    case flat = 0
+    case subtle = 1
+    case curved = 2
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .flat: "Flat"
+        case .subtle: "Subtle"
+        case .curved: "Curved"
+        }
+    }
+}
+
+enum VRWayvrDeskAudio: Int, CaseIterable, Identifiable, Sendable {
+    case off = 0
+    case quest = 1
+    case both = 2
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .off: "Mac Only (Game Audio Only)"
+        case .quest: "Mix into Quest"
+        case .both: "Quest & Mac Speakers"
+        }
+    }
+}
+
+struct VRWayvrConfigUpdate: Sendable {
+    let enabled: Bool?
+    let watchEnabled: Bool?
+    let watchHand: Int?
+    let shortcut: String?
+    let opacity: Int?
+    let curve: Int?
+    let deskAudio: Int?
+    let rev: Int
+}
+
+struct VRALVRDevice: Identifiable, Equatable, Sendable {
+    let id: String         // ip address
+    let name: String       // display name (e.g. "ALVR Apple Vision Pro")
+    let hostname: String   // e.g. "1234.client.alvr"
+    let ip: String
+    let lastSeen: Date
+}
+
+struct VRALVRStatusEvent: Sendable {
+    let event: String
+    let hostname: String?
+    let displayName: String?
+    let ip: String?
+    let pct: Int?
+    let plugged: Bool?
+    let message: String?
+}
+
+/// Discovers Apple Vision Pro (and other ALVR clients) advertising `_alvr._tcp.` via macOS Bonjour.
+private final class ALVRBonjourBrowser: NSObject, NetServiceBrowserDelegate, NetServiceDelegate, @unchecked Sendable {
+    private let browser = NetServiceBrowser()
+    private var resolving: [NetService] = []
+    private let onFound: @Sendable (String, String, String) -> Void
+
+    init(onFound: @escaping @Sendable (String, String, String) -> Void) {
+        self.onFound = onFound
+        super.init()
+        browser.delegate = self
+    }
+
+    func start() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.browser.stop()
+            self.browser.searchForServices(ofType: "_alvr._tcp.", inDomain: "local.")
+        }
+    }
+
+    func stop() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.browser.stop()
+            self.resolving.forEach { $0.stop() }
+            self.resolving.removeAll()
+        }
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        service.delegate = self
+        resolving.append(service)
+        service.resolve(withTimeout: 5.0)
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        defer { resolving.removeAll { $0 === sender } }
+        guard let addrs = sender.addresses else { return }
+        var ipv4: String?
+        for data in addrs {
+            let ip: String? = data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress, raw.count >= MemoryLayout<sockaddr>.size else { return nil }
+                let sa = base.assumingMemoryBound(to: sockaddr.self).pointee
+                guard sa.sa_family == sa_family_t(AF_INET), raw.count >= MemoryLayout<sockaddr_in>.size else { return nil }
+                var sin = base.assumingMemoryBound(to: sockaddr_in.self).pointee
+                var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                guard inet_ntop(AF_INET, &sin.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { return nil }
+                return String(cString: buf)
+            }
+            if let ip, !ip.hasPrefix("127.") {
+                ipv4 = ip
+                break
+            }
+        }
+        guard let ip = ipv4 else { return }
+        var deviceId = sender.hostName ?? "\(sender.name).alvr"
+        if let txt = sender.txtRecordData() {
+            let dict = NetService.dictionary(fromTXTRecord: txt)
+            if let d = dict["device_id"], let s = String(data: d, encoding: .utf8), !s.isEmpty {
+                deviceId = s
+            }
+        }
+        onFound(sender.name, deviceId, ip)
+    }
+
+    func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        resolving.removeAll { $0 === sender }
+    }
+}
+
 struct VRLinkTelemetry: Equatable, Sendable {
     var transport: String = ""
     var abrMbps: Int = 0
@@ -401,6 +558,8 @@ private final class VRNetworkBridge: @unchecked Sendable {
         let onTongueSample: @Sendable (VRTongueTelemetry) -> Void
         let onTongueCalDone: @Sendable (Bool, Double, Double, String?) -> Void
         let onRecordingUpdate: @Sendable (VRRecordingStatusUpdate) -> Void
+        let onWayvrUpdate: @Sendable (VRWayvrConfigUpdate) -> Void
+        let onALVRUpdate: @Sendable (VRALVRStatusEvent) -> Void
     }
 
     private let runningState = OSAllocatedUnfairLock(initialState: false)
@@ -668,6 +827,29 @@ private final class VRNetworkBridge: @unchecked Sendable {
                             rev: (obj["rev"] as? Int) ?? 0
                         )
                         self.handlers.onRecordingUpdate(u)
+                    case "wayvr":
+                        let w = VRWayvrConfigUpdate(
+                            enabled: obj["enabled"] as? Bool,
+                            watchEnabled: obj["watchEnabled"] as? Bool,
+                            watchHand: obj["watchHand"] as? Int,
+                            shortcut: obj["shortcut"] as? String,
+                            opacity: obj["opacity"] as? Int,
+                            curve: obj["curve"] as? Int,
+                            deskAudio: obj["deskAudio"] as? Int,
+                            rev: (obj["rev"] as? Int) ?? 0
+                        )
+                        self.handlers.onWayvrUpdate(w)
+                    case "alvr":
+                        let ev = VRALVRStatusEvent(
+                            event: (obj["event"] as? String) ?? "",
+                            hostname: obj["hostname"] as? String,
+                            displayName: obj["displayName"] as? String,
+                            ip: obj["ip"] as? String,
+                            pct: obj["pct"] as? Int,
+                            plugged: obj["plugged"] as? Bool,
+                            message: obj["message"] as? String
+                        )
+                        self.handlers.onALVRUpdate(ev)
                     default:
                         break
                     }
@@ -745,6 +927,9 @@ final class VRModel {
 
     private(set) var isRunning = false
     private(set) var questConnected = false
+    @ObservationIgnored private var questConnectedViaUsb = false
+    @ObservationIgnored private var usbNcmWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var lastUsbNcmFixAt: Date = .distantPast
     private(set) var pairCode: String?
     private(set) var pairDevice = ""
     private(set) var statsLine = ""
@@ -1148,6 +1333,120 @@ final class VRModel {
         }
     }
 
+    // MARK: WayVR In-Game Desktop Overlay & Wristwatch
+
+    var wayvrEnabled: Bool {
+        didSet {
+            defaults.set(wayvrEnabled, forKey: Keys.wayvrEnabled)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrWatchEnabled: Bool {
+        didSet {
+            defaults.set(wayvrWatchEnabled, forKey: Keys.wayvrWatchEnabled)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrWatchHand: VRWayvrWatchHand {
+        didSet {
+            defaults.set(wayvrWatchHand.rawValue, forKey: Keys.wayvrWatchHand)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrShortcut: VRWayvrShortcut {
+        didSet {
+            defaults.set(wayvrShortcut.rawValue, forKey: Keys.wayvrShortcut)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrOpacity: Int {
+        didSet {
+            let clamped = max(50, min(100, wayvrOpacity))
+            if wayvrOpacity != clamped { wayvrOpacity = clamped; return }
+            defaults.set(wayvrOpacity, forKey: Keys.wayvrOpacity)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrCurve: VRWayvrCurvature {
+        didSet {
+            defaults.set(wayvrCurve.rawValue, forKey: Keys.wayvrCurve)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrDeskAudio: VRWayvrDeskAudio {
+        didSet {
+            defaults.set(wayvrDeskAudio.rawValue, forKey: Keys.wayvrDeskAudio)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var wayvrNotifications: Bool {
+        didSet {
+            defaults.set(wayvrNotifications, forKey: Keys.wayvrNotifications)
+            persistWayvrConfig(bumpRev: !syncingFromQuest)
+        }
+    }
+
+    var autoFixUsbNcm: Bool {
+        didSet {
+            defaults.set(autoFixUsbNcm, forKey: Keys.autoFixUsbNcm)
+            if autoFixUsbNcm {
+                ensureUsbNcmAsync(force: true)
+                if isRunning { startUsbNcmWatchdog() }
+            } else {
+                stopUsbNcmWatchdog()
+            }
+        }
+    }
+
+    // MARK: Apple Vision Pro / Universal ALVR v20.14.x Bridge
+
+    var alvrEnabled: Bool {
+        didSet {
+            defaults.set(alvrEnabled, forKey: Keys.alvrEnabled)
+            if alvrEnabled {
+                startALVRDiscovery()
+                if isRunning { restartServer() }
+            } else {
+                stopALVRDiscovery()
+                alvrConnected = false
+                alvrDisplayName = ""
+                alvrPeerIP = ""
+                alvrBatteryPct = nil
+                alvrError = nil
+                if isRunning { restartServer() }
+            }
+        }
+    }
+
+    var alvrAutoConnect: Bool {
+        didSet {
+            defaults.set(alvrAutoConnect, forKey: Keys.alvrAutoConnect)
+            writeALVRCommand(["type": "config", "autoTrust": alvrAutoConnect])
+        }
+    }
+
+    var alvrManualIP: String {
+        didSet {
+            defaults.set(alvrManualIP, forKey: Keys.alvrManualIP)
+        }
+    }
+
+    var alvrConnected = false
+    var alvrDisplayName = ""
+    var alvrPeerIP = ""
+    var alvrBatteryPct: Int?
+    var alvrBatteryPlugged = false
+    var alvrError: String?
+    var alvrDiscoveredDevices: [VRALVRDevice] = []
+    @ObservationIgnored private var alvrBrowser: ALVRBonjourBrowser?
+
     var resolvedRecordingSaveDir: String {
         let trimmed = recordingSaveDir.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -1276,6 +1575,19 @@ final class VRModel {
         static let recDir = "obelisk.vr.rec.dir"
         static let recRev = "obelisk.vr.rec.rev"
         static let recCmdRev = "obelisk.vr.rec.cmdRev"
+        static let wayvrEnabled = "obelisk.vr.wayvr.enabled"
+        static let wayvrWatchEnabled = "obelisk.vr.wayvr.watchEnabled"
+        static let wayvrWatchHand = "obelisk.vr.wayvr.watchHand"
+        static let wayvrShortcut = "obelisk.vr.wayvr.shortcut"
+        static let wayvrOpacity = "obelisk.vr.wayvr.opacity"
+        static let wayvrCurve = "obelisk.vr.wayvr.curve"
+        static let wayvrDeskAudio = "obelisk.vr.wayvr.deskAudio"
+        static let wayvrNotifications = "obelisk.vr.wayvr.notifications"
+        static let autoFixUsbNcm = "obelisk.vr.autoFixUsbNcm"
+        static let wayvrRev = "obelisk.vr.wayvr.rev"
+        static let alvrEnabled = "obelisk.vr.alvr.enabled"
+        static let alvrAutoConnect = "obelisk.vr.alvr.autoConnect"
+        static let alvrManualIP = "obelisk.vr.alvr.manualIP"
         static let steamVRPath = "obelisk.vr.steamVRPath"
         static let dismissedVRminTag = "obelisk.vr.dismissedVRminTag"
         static let lastQuestWiFiIP = "obelisk.vr.lastQuestWiFiIP"
@@ -1285,7 +1597,7 @@ final class VRModel {
     }
 
     private var currentSignature: String {
-        "\(eye)x\(eyeH)-\(fps)-\(mbps)-\(codec.rawValue)-\(foveation.envValue(centerSuffix: foveationCenterSuffix))-\(audioRouting.rawValue)-\(cableOnly)"
+        "\(eye)x\(eyeH)-\(fps)-\(mbps)-\(codec.rawValue)-\(foveation.envValue(centerSuffix: foveationCenterSuffix))-\(audioRouting.rawValue)-\(cableOnly)-\(alvrEnabled)"
     }
 
     var dataDirectory: URL { URL(fileURLWithPath: locations.vrData) }
@@ -1348,6 +1660,20 @@ final class VRModel {
         recordingMicAudio = defaults.object(forKey: Keys.recMic) as? Bool ?? false
         recordingHudOverlay = defaults.object(forKey: Keys.recHud) as? Bool ?? false
         recordingSaveDir = defaults.string(forKey: Keys.recDir) ?? ""
+        wayvrEnabled = defaults.object(forKey: Keys.wayvrEnabled) as? Bool ?? true
+        wayvrWatchEnabled = defaults.object(forKey: Keys.wayvrWatchEnabled) as? Bool ?? true
+        wayvrWatchHand = VRWayvrWatchHand(rawValue: defaults.integer(forKey: Keys.wayvrWatchHand)) ?? .left
+        wayvrShortcut = VRWayvrShortcut(rawValue: defaults.string(forKey: Keys.wayvrShortcut) ?? "") ?? .doubleTapMenu
+        let storedOpacity = defaults.object(forKey: Keys.wayvrOpacity) as? Int ?? 100
+        wayvrOpacity = max(50, min(100, storedOpacity))
+        let storedCurve = defaults.object(forKey: Keys.wayvrCurve) as? Int ?? 1
+        wayvrCurve = VRWayvrCurvature(rawValue: storedCurve) ?? .subtle
+        wayvrDeskAudio = VRWayvrDeskAudio(rawValue: defaults.integer(forKey: Keys.wayvrDeskAudio)) ?? .off
+        wayvrNotifications = defaults.object(forKey: Keys.wayvrNotifications) as? Bool ?? true
+        autoFixUsbNcm = defaults.object(forKey: Keys.autoFixUsbNcm) as? Bool ?? true
+        alvrEnabled = defaults.object(forKey: Keys.alvrEnabled) as? Bool ?? false
+        alvrAutoConnect = defaults.object(forKey: Keys.alvrAutoConnect) as? Bool ?? true
+        alvrManualIP = defaults.string(forKey: Keys.alvrManualIP) ?? ""
         let savedSteamVRPath = defaults.string(forKey: Keys.steamVRPath) ?? ""
         customSteamVRPath = savedSteamVRPath
         dismissedVRminTag = defaults.string(forKey: Keys.dismissedVRminTag) ?? ""
@@ -1378,10 +1704,12 @@ final class VRModel {
             persistSpaceDrag(spaceDragMode, bumpRev: false)
             persistStreamTuning(bumpRev: false)
             persistRecordingConfig(bumpRev: false)
+            persistWayvrConfig(bumpRev: false)
             refreshMicDriverStatus()
             refreshExpandedTongueInstallState()
             reloadTongueCalibration()
             startNetworkBridge()
+            if alvrEnabled { startALVRDiscovery() }
         }
     }
 
@@ -1651,6 +1979,10 @@ final class VRModel {
         }
 
         lastError = nil
+        if autoFixUsbNcm {
+            ensureUsbNcmAsync(force: true)
+            startUsbNcmWatchdog()
+        }
         terminateOrphanedRenderers()
         try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
 
@@ -1682,6 +2014,12 @@ final class VRModel {
         env["VR_FACE_TRACKING"] = faceTrackingOSC ? "1" : "0"
         env["VR_SLIMEVR_VMC"] = slimeVRFeeder ? "1" : "0"
         env["VR_MIC"] = useQuestMic ? "quest" : ""
+        env["VR_ALVR"] = alvrEnabled ? "1" : "0"
+        env["VR_ALVR_AUTO_TRUST"] = alvrAutoConnect ? "1" : "0"
+        let trimmedAlvrIp = alvrManualIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        if alvrEnabled && !trimmedAlvrIp.isEmpty {
+            env["VR_ALVR_IP"] = trimmedAlvrIp
+        }
         env["VRMIN_LANG"] = L10n.languageCode == "es" ? "es" : "en"
         process.environment = env
         persistFaceTrackingToggle(faceTrackingOSC)
@@ -1713,6 +2051,12 @@ final class VRModel {
                 self.isRunning = false
                 self.clearRendererPidFile()
                 self.questConnected = false
+                self.questConnectedViaUsb = false
+                self.stopUsbNcmWatchdog()
+                self.alvrConnected = false
+                self.alvrDisplayName = ""
+                self.alvrPeerIP = ""
+                self.alvrBatteryPct = nil
                 self.liveWiFiQuestDevice = nil
                 self.gameStreaming = false
                 self.faceTrackingActive = false
@@ -1764,6 +2108,8 @@ final class VRModel {
     }
 
     func stopServer(wait: Bool = false) {
+        stopUsbNcmWatchdog()
+        questConnectedViaUsb = false
         clearRendererPidFile()
         isRecording = false
         recordingElapsedSec = 0
@@ -1825,12 +2171,13 @@ final class VRModel {
         let existingRelease = latestVRminRelease
         let existingADBDevice = adbQuestDevice
         let knownWiFiIP = defaults.string(forKey: Keys.lastQuestWiFiIP)
+        let shouldAutoFixNcm = autoFixUsbNcm
 
         Task {
-            let result = await Task.detached(priority: .utility) { () -> (adbFound: Bool, device: VRminHeadsetDevice?, unauthorized: Bool, detectedWiFiIP: String?, release: VRminReleaseInfo?, fetched: Bool) in
+            let result = await Task.detached(priority: .utility) { () -> (adbFound: Bool, device: VRminHeadsetDevice?, unauthorized: Bool, detectedWiFiIP: String?, usbNcmFixedFrom: String?, release: VRminReleaseInfo?, fetched: Bool) in
                 let adbPath = Self.findADB(dataDir: dataDir)
                 let adbScan = adbPath.map {
-                    Self.detectADBQuest(adbPath: $0, knownWiFiIP: knownWiFiIP, previousDevice: existingADBDevice)
+                    Self.detectADBQuest(adbPath: $0, knownWiFiIP: knownWiFiIP, previousDevice: existingADBDevice, autoFixUsbNcm: shouldAutoFixNcm)
                 }
                 var release = existingRelease
                 var fetched = false
@@ -1840,12 +2187,16 @@ final class VRModel {
                         fetched = true
                     }
                 }
-                return (adbPath != nil, adbScan?.device, adbScan?.unauthorized ?? false, adbScan?.wifiIP, release, fetched)
+                return (adbPath != nil, adbScan?.device, adbScan?.unauthorized ?? false, adbScan?.wifiIP, adbScan?.usbNcmFixedFrom, release, fetched)
             }.value
 
             adbAvailable = result.adbFound
             adbQuestDevice = result.device
             usbQuestUnauthorized = result.unauthorized
+            if let fromMode = result.usbNcmFixedFrom {
+                lastUsbNcmFixAt = Date()
+                appendLog("[vr] Auto-switched Quest USB mode from \(fromMode) → ncm (USB-C Ethernet)")
+            }
             if let dev = result.device {
                 handleDetectedHeadsetModel(dev.modelName)
             }
@@ -2071,8 +2422,9 @@ final class VRModel {
                 }.value
 
                 if installResult.ok {
+                    let shouldFix = autoFixUsbNcm
                     let updatedScan = await Task.detached(priority: .utility) {
-                        Self.detectADBQuest(adbPath: adbPath, knownWiFiIP: knownIP)
+                        Self.detectADBQuest(adbPath: adbPath, knownWiFiIP: knownIP, autoFixUsbNcm: shouldFix)
                     }.value
                     if let updatedDevice = updatedScan.device {
                         adbQuestDevice = updatedDevice
@@ -2254,10 +2606,11 @@ final class VRModel {
     nonisolated private static func detectADBQuest(
         adbPath: String,
         knownWiFiIP: String?,
-        previousDevice: VRminHeadsetDevice? = nil
-    ) -> (device: VRminHeadsetDevice?, unauthorized: Bool, wifiIP: String?) {
+        previousDevice: VRminHeadsetDevice? = nil,
+        autoFixUsbNcm: Bool = false
+    ) -> (device: VRminHeadsetDevice?, unauthorized: Bool, wifiIP: String?, usbNcmFixedFrom: String?) {
         var list = runADB(adbPath, args: ["devices", "-l"], timeoutSeconds: 4.0)
-        guard list.status == 0 else { return (nil, false, nil) }
+        guard list.status == 0 else { return (nil, false, nil, nil) }
 
         let hasUnauthorized = list.output.components(separatedBy: .newlines).contains { raw in
             let tokens = raw.trimmingCharacters(in: .whitespaces).split(whereSeparator: \.isWhitespace)
@@ -2282,7 +2635,7 @@ final class VRModel {
             if lhs.transport != rhs.transport { return lhs.transport == .usb && rhs.transport != .usb }
             return false
         }
-        guard let chosen = sorted.first else { return (nil, hasUnauthorized, nil) }
+        guard let chosen = sorted.first else { return (nil, hasUnauthorized, nil, nil) }
 
         let dump = runADB(adbPath, args: ["-s", chosen.serial, "shell", "dumpsys", "package", "com.vrmin.app"], timeoutSeconds: 10.0)
         var versionCode: Int?
@@ -2308,11 +2661,13 @@ final class VRModel {
         // or skip reporting until a clean probe completes.
         if !confirmedNotInstalled && versionCode == nil && versionName == nil {
             let preserved = (previousDevice?.serial == chosen.serial) ? previousDevice : nil
-            return (preserved, false, nil)
+            return (preserved, false, nil, nil)
         }
 
-        // When attached via USB, quietly record the headset's wlan0 IPv4 for future Wi-Fi ADB detection.
+        // When attached via USB, quietly record the headset's wlan0 IPv4 for future Wi-Fi ADB detection
+        // and optionally switch out of MTP/File Transfer into USB-C CDC-NCM Ethernet for cable streaming.
         var detectedWiFiIP: String?
+        var usbNcmFixedFrom: String?
         if chosen.transport == .usb {
             let ipRes = runADB(adbPath, args: ["-s", chosen.serial, "shell", "ip", "-4", "addr", "show", "wlan0"], timeoutSeconds: 2.0)
             if ipRes.status == 0, let range = ipRes.output.range(of: "inet ") {
@@ -2320,6 +2675,9 @@ final class VRModel {
                 if candidate.split(separator: ".").count == 4 {
                     detectedWiFiIP = String(candidate)
                 }
+            }
+            if autoFixUsbNcm {
+                usbNcmFixedFrom = ensureUsbNcm(adbPath: adbPath, serial: chosen.serial)
             }
         }
 
@@ -2332,8 +2690,63 @@ final class VRModel {
                 installedVersionName: versionName
             ),
             false,
-            detectedWiFiIP
+            detectedWiFiIP,
+            usbNcmFixedFrom
         )
+    }
+
+    /// Checks a USB-connected Quest's current USB gadget function (`svc usb getFunctions`).
+    /// If Horizon OS left it in MTP/File Transfer (or `none`) instead of `ncm`, switches it
+    /// to `ncm` (USB-C CDC-NCM Ethernet) so VRmin streams over the cable instead of Wi-Fi.
+    nonisolated private static func ensureUsbNcm(adbPath: String, serial: String) -> String? {
+        let cur = runADB(adbPath, args: ["-s", serial, "shell", "svc", "usb", "getFunctions"], timeoutSeconds: 2.0)
+        guard cur.status == 0 else { return nil }
+        let mode = cur.output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if mode.contains("ncm") { return nil }
+        let res = runADB(adbPath, args: ["-s", serial, "shell", "svc", "usb", "setFunctions", "ncm"], timeoutSeconds: 3.0)
+        guard res.status == 0 else { return nil }
+        return mode.isEmpty ? "none" : mode
+    }
+
+    private func startUsbNcmWatchdog() {
+        guard !AppIdentity.isTestHost, autoFixUsbNcm, usbNcmWatchdogTask == nil else { return }
+        usbNcmWatchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                if !self.isRunning || !self.autoFixUsbNcm { break }
+                if !self.isUpdatingVRmin && !self.questConnectedViaUsb {
+                    self.ensureUsbNcmAsync(force: false)
+                }
+            }
+        }
+    }
+
+    private func stopUsbNcmWatchdog() {
+        usbNcmWatchdogTask?.cancel()
+        usbNcmWatchdogTask = nil
+    }
+
+    private func ensureUsbNcmAsync(force: Bool) {
+        guard !AppIdentity.isTestHost, autoFixUsbNcm, !isUpdatingVRmin else { return }
+        if !force && Date().timeIntervalSince(lastUsbNcmFixAt) < 15.0 { return }
+        let dataDir = dataDirectory
+        Task { [weak self] in
+            let fixed = await Task.detached(priority: .utility) { () -> (String, String)? in
+                guard let adbPath = Self.findADB(dataDir: dataDir) else { return nil }
+                let list = Self.runADB(adbPath, args: ["devices", "-l"], timeoutSeconds: 2.5)
+                guard list.status == 0 else { return nil }
+                let usbQuests = Self.parseADBDevices(list.output).filter { $0.transport == .usb && $0.isQuest }
+                guard let q = usbQuests.first else { return nil }
+                if let from = Self.ensureUsbNcm(adbPath: adbPath, serial: q.serial) {
+                    return (q.model, from)
+                }
+                return nil
+            }.value
+            guard let self, let (model, from) = fixed else { return }
+            self.lastUsbNcmFixAt = Date()
+            self.appendLog("[vr] Auto-switched \(model) USB mode from \(from) → ncm (USB-C Ethernet)")
+        }
     }
 
     nonisolated private static func sideloadAPK(adbPath: String, serial: String, apkPath: String) -> (ok: Bool, error: String) {
@@ -2424,6 +2837,13 @@ final class VRModel {
             _ = kill(pid, SIGTERM)
             signaled = true
         }
+
+        let pkillAlvr = Process()
+        pkillAlvr.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkillAlvr.arguments = ["-TERM", "-x", "ObeliskALVRBridge"]
+        pkillAlvr.standardOutput = FileHandle.nullDevice
+        pkillAlvr.standardError = FileHandle.nullDevice
+        if (try? pkillAlvr.run()) != nil { pkillAlvr.waitUntilExit() }
 
         let pkill = Process()
         pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
@@ -2596,6 +3016,84 @@ final class VRModel {
             obj["cmd"] = command
         }
         let file = dataDirectory.appendingPathComponent("recording-config.json")
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    private func persistWayvrConfig(bumpRev: Bool = true) {
+        guard !AppIdentity.isTestHost else { return }
+        var rev = defaults.integer(forKey: Keys.wayvrRev)
+        if bumpRev || rev == 0 {
+            rev += 1
+            defaults.set(rev, forKey: Keys.wayvrRev)
+        }
+        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let obj: [String: Any] = [
+            "enabled": wayvrEnabled,
+            "watchEnabled": wayvrWatchEnabled,
+            "watchHand": wayvrWatchHand.rawValue,
+            "shortcut": wayvrShortcut.rawValue,
+            "opacity": wayvrOpacity,
+            "curve": wayvrCurve.rawValue,
+            "deskAudio": wayvrDeskAudio.rawValue,
+            "notifications": wayvrNotifications,
+            "rev": rev
+        ]
+        let file = dataDirectory.appendingPathComponent("wayvr-config.json")
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    // MARK: ALVR Discovery & Control
+
+    func startALVRDiscovery() {
+        guard !AppIdentity.isTestHost else { return }
+        if alvrBrowser == nil {
+            alvrBrowser = ALVRBonjourBrowser { [weak self] name, hostname, ip in
+                Task { @MainActor [weak self] in
+                    self?.recordALVRDiscovery(name: name, hostname: hostname, ip: ip)
+                }
+            }
+        }
+        alvrBrowser?.start()
+    }
+
+    func stopALVRDiscovery() {
+        alvrBrowser?.stop()
+        alvrDiscoveredDevices.removeAll()
+    }
+
+    private func recordALVRDiscovery(name: String, hostname: String, ip: String) {
+        let dev = VRALVRDevice(id: ip, name: name.isEmpty ? "ALVR Headset" : name, hostname: hostname, ip: ip, lastSeen: Date())
+        if let idx = alvrDiscoveredDevices.firstIndex(where: { $0.ip == ip }) {
+            alvrDiscoveredDevices[idx] = dev
+        } else {
+            alvrDiscoveredDevices.append(dev)
+        }
+        if alvrEnabled && alvrAutoConnect && isRunning && !alvrConnected {
+            alvrConnect(ip: ip, hostname: hostname)
+        }
+    }
+
+    func alvrConnect(ip: String, hostname: String = "visionpro.client.alvr") {
+        let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        alvrError = nil
+        if !alvrEnabled { alvrEnabled = true }
+        if !isRunning { startServer() }
+        writeALVRCommand(["type": "connect", "ip": trimmed, "hostname": hostname])
+    }
+
+    func alvrDisconnect() {
+        writeALVRCommand(["type": "disconnect"])
+    }
+
+    private func writeALVRCommand(_ obj: [String: Any]) {
+        guard !AppIdentity.isTestHost else { return }
+        try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        let file = dataDirectory.appendingPathComponent("alvr-connect.json")
         if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
             try? data.write(to: file, options: .atomic)
         }
@@ -2922,6 +3420,7 @@ final class VRModel {
             onQuestPeer: { [weak self] ip, deviceName, isUsb in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.questConnectedViaUsb = isUsb
                     if self.isRunning && !self.questConnected {
                         self.questConnected = true
                     }
@@ -3035,6 +3534,60 @@ final class VRModel {
                     }
                     if let hd = u.hud, self.recordingHudOverlay != hd {
                         self.recordingHudOverlay = hd
+                    }
+                }
+            },
+            onWayvrUpdate: { [weak self] w in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let curRev = self.defaults.integer(forKey: Keys.wayvrRev)
+                    if w.rev > curRev {
+                        self.defaults.set(w.rev, forKey: Keys.wayvrRev)
+                    }
+                    self.syncingFromQuest = true
+                    defer { self.syncingFromQuest = false }
+                    if let en = w.enabled, self.wayvrEnabled != en { self.wayvrEnabled = en }
+                    if let we = w.watchEnabled, self.wayvrWatchEnabled != we { self.wayvrWatchEnabled = we }
+                    if let wh = w.watchHand, let hand = VRWayvrWatchHand(rawValue: wh), self.wayvrWatchHand != hand {
+                        self.wayvrWatchHand = hand
+                    }
+                    if let sc = w.shortcut, let mode = VRWayvrShortcut(rawValue: sc), self.wayvrShortcut != mode {
+                        self.wayvrShortcut = mode
+                    }
+                    if let op = w.opacity, op >= 50 && op <= 100, self.wayvrOpacity != op {
+                        self.wayvrOpacity = op
+                    }
+                    if let cv = w.curve, let mode = VRWayvrCurvature(rawValue: cv), self.wayvrCurve != mode {
+                        self.wayvrCurve = mode
+                    }
+                    if let da = w.deskAudio, let mode = VRWayvrDeskAudio(rawValue: da), self.wayvrDeskAudio != mode {
+                        self.wayvrDeskAudio = mode
+                    }
+                }
+            },
+            onALVRUpdate: { [weak self] ev in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    switch ev.event {
+                    case "discovered":
+                        if let ip = ev.ip, !ip.isEmpty {
+                            self.recordALVRDiscovery(name: ev.displayName ?? "ALVR Headset", hostname: ev.hostname ?? "client.alvr", ip: ip)
+                        }
+                    case "connected":
+                        self.alvrConnected = true
+                        self.alvrDisplayName = ev.displayName ?? "Apple Vision Pro"
+                        self.alvrPeerIP = ev.ip ?? ""
+                        self.alvrError = nil
+                    case "disconnected":
+                        self.alvrConnected = false
+                        self.alvrBatteryPct = nil
+                    case "battery":
+                        if let pct = ev.pct { self.alvrBatteryPct = pct }
+                        if let pl = ev.plugged { self.alvrBatteryPlugged = pl }
+                    case "error":
+                        self.alvrError = ev.message
+                    default:
+                        break
                     }
                 }
             }

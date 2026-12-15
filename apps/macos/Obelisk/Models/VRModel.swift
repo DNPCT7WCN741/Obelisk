@@ -244,7 +244,7 @@ struct VRRecordingStatusUpdate: Sendable {
     let rev: Int
 }
 
-enum VRWayvrWatchHand: Int, CaseIterable, Identifiable, Sendable {
+enum VROverlayWatchHand: Int, CaseIterable, Identifiable, Sendable {
     case left = 0
     case right = 1
 
@@ -257,7 +257,7 @@ enum VRWayvrWatchHand: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum VRWayvrShortcut: String, CaseIterable, Identifiable, Sendable {
+enum VROverlayShortcut: String, CaseIterable, Identifiable, Sendable {
     case doubleTapMenu = "menu2x"
     case doubleTapY = "y2x"
     case watchOnly = "watchOnly"
@@ -272,7 +272,7 @@ enum VRWayvrShortcut: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum VRWayvrCurvature: Int, CaseIterable, Identifiable, Sendable {
+enum VROverlayCurvature: Int, CaseIterable, Identifiable, Sendable {
     case flat = 0
     case subtle = 1
     case curved = 2
@@ -287,7 +287,7 @@ enum VRWayvrCurvature: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum VRWayvrDeskAudio: Int, CaseIterable, Identifiable, Sendable {
+enum VROverlayDeskAudio: Int, CaseIterable, Identifiable, Sendable {
     case off = 0
     case quest = 1
     case both = 2
@@ -302,7 +302,7 @@ enum VRWayvrDeskAudio: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct VRWayvrConfigUpdate: Sendable {
+struct VROverlayConfigUpdate: Sendable {
     let enabled: Bool?
     let watchEnabled: Bool?
     let watchHand: Int?
@@ -558,7 +558,7 @@ private final class VRNetworkBridge: @unchecked Sendable {
         let onTongueSample: @Sendable (VRTongueTelemetry) -> Void
         let onTongueCalDone: @Sendable (Bool, Double, Double, String?) -> Void
         let onRecordingUpdate: @Sendable (VRRecordingStatusUpdate) -> Void
-        let onWayvrUpdate: @Sendable (VRWayvrConfigUpdate) -> Void
+        let onOverlayUpdate: @Sendable (VROverlayConfigUpdate) -> Void
         let onALVRUpdate: @Sendable (VRALVRStatusEvent) -> Void
     }
 
@@ -827,8 +827,8 @@ private final class VRNetworkBridge: @unchecked Sendable {
                             rev: (obj["rev"] as? Int) ?? 0
                         )
                         self.handlers.onRecordingUpdate(u)
-                    case "wayvr":
-                        let w = VRWayvrConfigUpdate(
+                    case "overlay":
+                        let w = VROverlayConfigUpdate(
                             enabled: obj["enabled"] as? Bool,
                             watchEnabled: obj["watchEnabled"] as? Bool,
                             watchHand: obj["watchHand"] as? Int,
@@ -838,7 +838,7 @@ private final class VRNetworkBridge: @unchecked Sendable {
                             deskAudio: obj["deskAudio"] as? Int,
                             rev: (obj["rev"] as? Int) ?? 0
                         )
-                        self.handlers.onWayvrUpdate(w)
+                        self.handlers.onOverlayUpdate(w)
                     case "alvr":
                         let ev = VRALVRStatusEvent(
                             event: (obj["event"] as? String) ?? "",
@@ -1333,63 +1333,63 @@ final class VRModel {
         }
     }
 
-    // MARK: WayVR In-Game Desktop Overlay & Wristwatch
+    // MARK: In-Game Desktop Overlay & Wristwatch
 
-    var wayvrEnabled: Bool {
+    var overlayEnabled: Bool {
         didSet {
-            defaults.set(wayvrEnabled, forKey: Keys.wayvrEnabled)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayEnabled, forKey: Keys.overlayEnabled)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrWatchEnabled: Bool {
+    var overlayWatchEnabled: Bool {
         didSet {
-            defaults.set(wayvrWatchEnabled, forKey: Keys.wayvrWatchEnabled)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayWatchEnabled, forKey: Keys.overlayWatchEnabled)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrWatchHand: VRWayvrWatchHand {
+    var overlayWatchHand: VROverlayWatchHand {
         didSet {
-            defaults.set(wayvrWatchHand.rawValue, forKey: Keys.wayvrWatchHand)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayWatchHand.rawValue, forKey: Keys.overlayWatchHand)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrShortcut: VRWayvrShortcut {
+    var overlayShortcut: VROverlayShortcut {
         didSet {
-            defaults.set(wayvrShortcut.rawValue, forKey: Keys.wayvrShortcut)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayShortcut.rawValue, forKey: Keys.overlayShortcut)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrOpacity: Int {
+    var overlayOpacity: Int {
         didSet {
-            let clamped = max(50, min(100, wayvrOpacity))
-            if wayvrOpacity != clamped { wayvrOpacity = clamped; return }
-            defaults.set(wayvrOpacity, forKey: Keys.wayvrOpacity)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            let clamped = max(50, min(100, overlayOpacity))
+            if overlayOpacity != clamped { overlayOpacity = clamped; return }
+            defaults.set(overlayOpacity, forKey: Keys.overlayOpacity)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrCurve: VRWayvrCurvature {
+    var overlayCurve: VROverlayCurvature {
         didSet {
-            defaults.set(wayvrCurve.rawValue, forKey: Keys.wayvrCurve)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayCurve.rawValue, forKey: Keys.overlayCurve)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrDeskAudio: VRWayvrDeskAudio {
+    var overlayDeskAudio: VROverlayDeskAudio {
         didSet {
-            defaults.set(wayvrDeskAudio.rawValue, forKey: Keys.wayvrDeskAudio)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayDeskAudio.rawValue, forKey: Keys.overlayDeskAudio)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
-    var wayvrNotifications: Bool {
+    var overlayNotifications: Bool {
         didSet {
-            defaults.set(wayvrNotifications, forKey: Keys.wayvrNotifications)
-            persistWayvrConfig(bumpRev: !syncingFromQuest)
+            defaults.set(overlayNotifications, forKey: Keys.overlayNotifications)
+            persistOverlayConfig(bumpRev: !syncingFromQuest)
         }
     }
 
@@ -1575,16 +1575,16 @@ final class VRModel {
         static let recDir = "obelisk.vr.rec.dir"
         static let recRev = "obelisk.vr.rec.rev"
         static let recCmdRev = "obelisk.vr.rec.cmdRev"
-        static let wayvrEnabled = "obelisk.vr.wayvr.enabled"
-        static let wayvrWatchEnabled = "obelisk.vr.wayvr.watchEnabled"
-        static let wayvrWatchHand = "obelisk.vr.wayvr.watchHand"
-        static let wayvrShortcut = "obelisk.vr.wayvr.shortcut"
-        static let wayvrOpacity = "obelisk.vr.wayvr.opacity"
-        static let wayvrCurve = "obelisk.vr.wayvr.curve"
-        static let wayvrDeskAudio = "obelisk.vr.wayvr.deskAudio"
-        static let wayvrNotifications = "obelisk.vr.wayvr.notifications"
+        static let overlayEnabled = "obelisk.vr.overlay.enabled"
+        static let overlayWatchEnabled = "obelisk.vr.overlay.watchEnabled"
+        static let overlayWatchHand = "obelisk.vr.overlay.watchHand"
+        static let overlayShortcut = "obelisk.vr.overlay.shortcut"
+        static let overlayOpacity = "obelisk.vr.overlay.opacity"
+        static let overlayCurve = "obelisk.vr.overlay.curve"
+        static let overlayDeskAudio = "obelisk.vr.overlay.deskAudio"
+        static let overlayNotifications = "obelisk.vr.overlay.notifications"
         static let autoFixUsbNcm = "obelisk.vr.autoFixUsbNcm"
-        static let wayvrRev = "obelisk.vr.wayvr.rev"
+        static let overlayRev = "obelisk.vr.overlay.rev"
         static let alvrEnabled = "obelisk.vr.alvr.enabled"
         static let alvrAutoConnect = "obelisk.vr.alvr.autoConnect"
         static let alvrManualIP = "obelisk.vr.alvr.manualIP"
@@ -1660,16 +1660,16 @@ final class VRModel {
         recordingMicAudio = defaults.object(forKey: Keys.recMic) as? Bool ?? false
         recordingHudOverlay = defaults.object(forKey: Keys.recHud) as? Bool ?? false
         recordingSaveDir = defaults.string(forKey: Keys.recDir) ?? ""
-        wayvrEnabled = defaults.object(forKey: Keys.wayvrEnabled) as? Bool ?? true
-        wayvrWatchEnabled = defaults.object(forKey: Keys.wayvrWatchEnabled) as? Bool ?? true
-        wayvrWatchHand = VRWayvrWatchHand(rawValue: defaults.integer(forKey: Keys.wayvrWatchHand)) ?? .left
-        wayvrShortcut = VRWayvrShortcut(rawValue: defaults.string(forKey: Keys.wayvrShortcut) ?? "") ?? .doubleTapMenu
-        let storedOpacity = defaults.object(forKey: Keys.wayvrOpacity) as? Int ?? 100
-        wayvrOpacity = max(50, min(100, storedOpacity))
-        let storedCurve = defaults.object(forKey: Keys.wayvrCurve) as? Int ?? 1
-        wayvrCurve = VRWayvrCurvature(rawValue: storedCurve) ?? .subtle
-        wayvrDeskAudio = VRWayvrDeskAudio(rawValue: defaults.integer(forKey: Keys.wayvrDeskAudio)) ?? .off
-        wayvrNotifications = defaults.object(forKey: Keys.wayvrNotifications) as? Bool ?? true
+        overlayEnabled = defaults.object(forKey: Keys.overlayEnabled) as? Bool ?? true
+        overlayWatchEnabled = defaults.object(forKey: Keys.overlayWatchEnabled) as? Bool ?? true
+        overlayWatchHand = VROverlayWatchHand(rawValue: defaults.integer(forKey: Keys.overlayWatchHand)) ?? .left
+        overlayShortcut = VROverlayShortcut(rawValue: defaults.string(forKey: Keys.overlayShortcut) ?? "") ?? .doubleTapMenu
+        let storedOpacity = defaults.object(forKey: Keys.overlayOpacity) as? Int ?? 100
+        overlayOpacity = max(50, min(100, storedOpacity))
+        let storedCurve = defaults.object(forKey: Keys.overlayCurve) as? Int ?? 1
+        overlayCurve = VROverlayCurvature(rawValue: storedCurve) ?? .subtle
+        overlayDeskAudio = VROverlayDeskAudio(rawValue: defaults.integer(forKey: Keys.overlayDeskAudio)) ?? .off
+        overlayNotifications = defaults.object(forKey: Keys.overlayNotifications) as? Bool ?? true
         autoFixUsbNcm = defaults.object(forKey: Keys.autoFixUsbNcm) as? Bool ?? true
         alvrEnabled = defaults.object(forKey: Keys.alvrEnabled) as? Bool ?? false
         alvrAutoConnect = defaults.object(forKey: Keys.alvrAutoConnect) as? Bool ?? true
@@ -1704,7 +1704,7 @@ final class VRModel {
             persistSpaceDrag(spaceDragMode, bumpRev: false)
             persistStreamTuning(bumpRev: false)
             persistRecordingConfig(bumpRev: false)
-            persistWayvrConfig(bumpRev: false)
+            persistOverlayConfig(bumpRev: false)
             refreshMicDriverStatus()
             refreshExpandedTongueInstallState()
             reloadTongueCalibration()
@@ -3021,26 +3021,26 @@ final class VRModel {
         }
     }
 
-    private func persistWayvrConfig(bumpRev: Bool = true) {
+    private func persistOverlayConfig(bumpRev: Bool = true) {
         guard !AppIdentity.isTestHost else { return }
-        var rev = defaults.integer(forKey: Keys.wayvrRev)
+        var rev = defaults.integer(forKey: Keys.overlayRev)
         if bumpRev || rev == 0 {
             rev += 1
-            defaults.set(rev, forKey: Keys.wayvrRev)
+            defaults.set(rev, forKey: Keys.overlayRev)
         }
         try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
         let obj: [String: Any] = [
-            "enabled": wayvrEnabled,
-            "watchEnabled": wayvrWatchEnabled,
-            "watchHand": wayvrWatchHand.rawValue,
-            "shortcut": wayvrShortcut.rawValue,
-            "opacity": wayvrOpacity,
-            "curve": wayvrCurve.rawValue,
-            "deskAudio": wayvrDeskAudio.rawValue,
-            "notifications": wayvrNotifications,
+            "enabled": overlayEnabled,
+            "watchEnabled": overlayWatchEnabled,
+            "watchHand": overlayWatchHand.rawValue,
+            "shortcut": overlayShortcut.rawValue,
+            "opacity": overlayOpacity,
+            "curve": overlayCurve.rawValue,
+            "deskAudio": overlayDeskAudio.rawValue,
+            "notifications": overlayNotifications,
             "rev": rev
         ]
-        let file = dataDirectory.appendingPathComponent("wayvr-config.json")
+        let file = dataDirectory.appendingPathComponent("overlay-config.json")
         if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
             try? data.write(to: file, options: .atomic)
         }
@@ -3537,31 +3537,31 @@ final class VRModel {
                     }
                 }
             },
-            onWayvrUpdate: { [weak self] w in
+            onOverlayUpdate: { [weak self] w in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    let curRev = self.defaults.integer(forKey: Keys.wayvrRev)
+                    let curRev = self.defaults.integer(forKey: Keys.overlayRev)
                     if w.rev > curRev {
-                        self.defaults.set(w.rev, forKey: Keys.wayvrRev)
+                        self.defaults.set(w.rev, forKey: Keys.overlayRev)
                     }
                     self.syncingFromQuest = true
                     defer { self.syncingFromQuest = false }
-                    if let en = w.enabled, self.wayvrEnabled != en { self.wayvrEnabled = en }
-                    if let we = w.watchEnabled, self.wayvrWatchEnabled != we { self.wayvrWatchEnabled = we }
-                    if let wh = w.watchHand, let hand = VRWayvrWatchHand(rawValue: wh), self.wayvrWatchHand != hand {
-                        self.wayvrWatchHand = hand
+                    if let en = w.enabled, self.overlayEnabled != en { self.overlayEnabled = en }
+                    if let we = w.watchEnabled, self.overlayWatchEnabled != we { self.overlayWatchEnabled = we }
+                    if let wh = w.watchHand, let hand = VROverlayWatchHand(rawValue: wh), self.overlayWatchHand != hand {
+                        self.overlayWatchHand = hand
                     }
-                    if let sc = w.shortcut, let mode = VRWayvrShortcut(rawValue: sc), self.wayvrShortcut != mode {
-                        self.wayvrShortcut = mode
+                    if let sc = w.shortcut, let mode = VROverlayShortcut(rawValue: sc), self.overlayShortcut != mode {
+                        self.overlayShortcut = mode
                     }
-                    if let op = w.opacity, op >= 50 && op <= 100, self.wayvrOpacity != op {
-                        self.wayvrOpacity = op
+                    if let op = w.opacity, op >= 50 && op <= 100, self.overlayOpacity != op {
+                        self.overlayOpacity = op
                     }
-                    if let cv = w.curve, let mode = VRWayvrCurvature(rawValue: cv), self.wayvrCurve != mode {
-                        self.wayvrCurve = mode
+                    if let cv = w.curve, let mode = VROverlayCurvature(rawValue: cv), self.overlayCurve != mode {
+                        self.overlayCurve = mode
                     }
-                    if let da = w.deskAudio, let mode = VRWayvrDeskAudio(rawValue: da), self.wayvrDeskAudio != mode {
-                        self.wayvrDeskAudio = mode
+                    if let da = w.deskAudio, let mode = VROverlayDeskAudio(rawValue: da), self.overlayDeskAudio != mode {
+                        self.overlayDeskAudio = mode
                     }
                 }
             },

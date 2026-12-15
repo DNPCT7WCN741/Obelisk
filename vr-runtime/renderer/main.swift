@@ -3477,7 +3477,7 @@ final class AudioTap {
                     gainLock.lock(); targetGain = 1.0; gainLock.unlock()
                 }
                 if tick % 10 == 0 {
-                    WayvrConfig.shared.pollConfigFile()
+                    OverlayConfig.shared.pollConfigFile()
                     // Only tap/mute Wine audio when a VR game is actually active and a Quest is connected
                     // (never hijack/mute desktop-mode games while the VR server idles in the background!).
                     let inVRGame = gameActive() && questConnected()
@@ -4525,13 +4525,13 @@ final class Lobby {
             tongueCalActive = calTxt.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
         }
         VRRecorder.shared.pollConfigFile()
-        WayvrConfig.shared.pollConfigFile()
+        OverlayConfig.shared.pollConfigFile()
         let macBat = MacSystemState.shared.battery()
         let macVol = MacSystemState.shared.volume()
         let obj: [String: Any] = ["type": "lobby2d", "obelisk": env["OBELISK_VR_HOST"] == "1",
                                   "tongueCal": tongueCalActive,
                                   "rec": VRRecorder.shared.statusDict(),
-                                  "wayvr": WayvrConfig.shared.statusDict(),
+                                  "overlay": OverlayConfig.shared.statusDict(),
                                   "macBat": macBat.pct, "macChg": macBat.charging,
                                   "macVol": Int((macVol.vol * 100).rounded()), "macMuted": macVol.muted,
                                   "remoteHud": remoteHud, "remoteHudRev": remoteHudRev,
@@ -4820,7 +4820,7 @@ final class Lobby {
             if let a = m.audio {
                 let da = a == "quest" ? 1 : a == "both" ? 2 : 0
                 DESK_AUDIO = da
-                WayvrConfig.shared.applyFromQuest(enabled: nil, watchHand: nil, shortcut: nil, opacity: nil, curve: nil, deskAudio: da)
+                OverlayConfig.shared.applyFromQuest(enabled: nil, watchHand: nil, shortcut: nil, opacity: nil, curve: nil, deskAudio: da)
             }
             last2D = ""
         case "settings":
@@ -4946,7 +4946,7 @@ final class Lobby {
     private func sendText(_ t: String) { var d = Data([3]); d.append(Data(t.utf8)); sendNative(d) }
 
     func sendXSToast(title: String, content: String, app: String = "Obelisk FX", timeout: Double = 3.5, opacity: Double = 0.95) {
-        guard isNative(), WayvrConfig.shared.notificationsEnabled else { return }
+        guard isNative(), OverlayConfig.shared.notificationsEnabled else { return }
         let payload: [String: Any] = [
             "type": "xstoast",
             "title": String(title.prefix(120)),
@@ -7593,7 +7593,7 @@ final class Typing {
     }
 }
 
-// MARK: - WayVR Mac System Telemetry (Battery + Volume) & Synced Overlay Config
+// MARK: - Mac System Telemetry (Battery + Volume) & Synced Overlay Config
 final class MacSystemState {
     static let shared = MacSystemState()
     private let lock = NSLock()
@@ -7693,8 +7693,8 @@ final class MacSystemState {
     }
 }
 
-final class WayvrConfig {
-    static let shared = WayvrConfig()
+final class OverlayConfig {
+    static let shared = OverlayConfig()
     private let lock = NSLock()
     private var lastMtime: Date?
     private var enabled = true
@@ -7716,7 +7716,7 @@ final class WayvrConfig {
     }
 
     func pollConfigFile() {
-        let path = "wayvr-config.json"
+        let path = "overlay-config.json"
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
               let mtime = attrs[.modificationDate] as? Date else { return }
         lock.lock()
@@ -7761,14 +7761,14 @@ final class WayvrConfig {
         ]
         lock.unlock()
         if let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: "wayvr-config.json"), options: .atomic)
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: "wayvr-config.json"),
+            try? data.write(to: URL(fileURLWithPath: "overlay-config.json"), options: .atomic)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: "overlay-config.json"),
                let m = attrs[.modificationDate] as? Date {
                 lock.lock(); lastMtime = m; lock.unlock()
             }
         }
         var hostMsg = d
-        hostMsg["qvb"] = "wayvr"
+        hostMsg["qvb"] = "overlay"
         toHost(hostMsg)
         onRequestResend?()
     }
@@ -7816,9 +7816,9 @@ struct InMsg: Decodable {
     // Direct Mac VR gameplay recording (synced between Quest GameMenuUi & Obelisk VR)
     let recAction: String?; let recRes: String?; let recFps: Int?; let recMbps: Int?
     let recView: String?; let recCodec: String?; let recAudio: Bool?; let recMic: Bool?; let recHud: Bool?
-    // WayVR in-game desktop overlay & wristwatch settings + Mac volume control
-    let wayvrEnabled: Bool?; let wayvrWatchEnabled: Bool?; let wayvrWatchHand: Int?; let wayvrShortcut: String?
-    let wayvrOpacity: Int?; let wayvrCurve: Int?; let wayvrDeskAudio: Int?
+    // In-game desktop overlay & wristwatch settings + Mac volume control
+    let overlayEnabled: Bool?; let overlayWatchEnabled: Bool?; let overlayWatchHand: Int?; let overlayShortcut: String?
+    let overlayOpacity: Int?; let overlayCurve: Int?; let overlayDeskAudio: Int?
     let macVol: Float?; let macMuted: Bool?
     // Tier 2 Quest telemetry uplink (vstats / LTR ack)
     let shown: Int?; let missed: Int?; let fecOk: Int?; let fecBad: Int?
@@ -9885,15 +9885,15 @@ func handleQuestMessage(_ line: Data, fromWeb: Bool = false) {
             action: m.on == true ? "start" : "stop",
             res: nil, fps: nil, mbps: nil, view: nil, codec: nil, audio: nil, mic: nil
         )
-    } else if m.type == "wayvr" {
-        WayvrConfig.shared.applyFromQuest(
-            enabled: m.wayvrEnabled,
-            watchEnabled: m.wayvrWatchEnabled,
-            watchHand: m.wayvrWatchHand,
-            shortcut: m.wayvrShortcut,
-            opacity: m.wayvrOpacity,
-            curve: m.wayvrCurve,
-            deskAudio: m.wayvrDeskAudio
+    } else if m.type == "overlay" {
+        OverlayConfig.shared.applyFromQuest(
+            enabled: m.overlayEnabled,
+            watchEnabled: m.overlayWatchEnabled,
+            watchHand: m.overlayWatchHand,
+            shortcut: m.overlayShortcut,
+            opacity: m.overlayOpacity,
+            curve: m.overlayCurve,
+            deskAudio: m.overlayDeskAudio
         )
     } else if m.type == "macvol" {
         MacSystemState.shared.setVolume(m.macVol, muted: m.macMuted)
@@ -10163,7 +10163,7 @@ native.onConnect = { renderQueue.async { renderer.lobby?.mode2D = false; rendere
 renderer.lobby?.queue = renderQueue
 VRRecorder.shared.isGameActive = { shared.gameActive }
 VRRecorder.shared.onRequestResend = { renderQueue.async { renderer.lobby?.requestResend() } }
-WayvrConfig.shared.onRequestResend = { renderQueue.async { renderer.lobby?.requestResend() } }
+OverlayConfig.shared.onRequestResend = { renderQueue.async { renderer.lobby?.requestResend() } }
 if #available(macOS 14.2, *), let a = audioTap as? AudioTap {
     a.gameActive = { shared.gameActive }
     a.questConnected = { native.isConnected || alvr.isConnected }

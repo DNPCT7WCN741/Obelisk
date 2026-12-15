@@ -36,7 +36,7 @@ struct VRView: View {
                 streamingSection
                 trackingSection
                 headsetSection
-                wayvrSection
+                desktopOverlaySection
                 recordingSection
                 advancedSection
                 attributionSection
@@ -1051,50 +1051,50 @@ struct VRView: View {
 
     // MARK: Desktop Overlay (Wristwatch, Layout Mode & In-Game Mac Desktop Control)
 
-    private var wayvrSection: some View {
+    private var desktopOverlaySection: some View {
         GamePageSection(title: "Desktop Overlay") {
             ObeliskCard {
                 ObeliskRow(title: "In-Game Overlay") {
-                    SymbolTile(name: "rectangle.on.rectangle", colors: vr.wayvrEnabled ? TileColors.blue : TileColors.graphite)
+                    SymbolTile(name: "rectangle.on.rectangle", colors: vr.overlayEnabled ? TileColors.blue : TileColors.graphite)
                 } detail: {
                     Text("XSOverlay-inspired Layout Mode and floating Mac screens inside VR games. Pointing at any unlocked overlay captures only that hand's laser without leaking clicks into VRChat.")
                 } accessory: {
                     Toggle("In-Game Overlay",
-                           isOn: Binding(get: { vr.wayvrEnabled }, set: { vr.wayvrEnabled = $0 }))
+                           isOn: Binding(get: { vr.overlayEnabled }, set: { vr.overlayEnabled = $0 }))
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .pointerCursor()
-                        .accessibilityIdentifier("vr-wayvr-enabled")
+                        .accessibilityIdentifier("vr-overlay-enabled")
                 }
 
-                if vr.wayvrEnabled {
+                if vr.overlayEnabled {
                     ObeliskCardDivider()
 
                     ObeliskRow(title: "Wristwatch") {
-                        SymbolTile(name: "applewatch.side.right", colors: vr.wayvrWatchEnabled ? TileColors.blue : TileColors.graphite)
+                        SymbolTile(name: "applewatch.side.right", colors: vr.overlayWatchEnabled ? TileColors.blue : TileColors.graphite)
                     } detail: {
                         Text("Glance at your wrist to fade the watch in (clock, session timer, media controls, and Layout Mode). Swap wrists anytime from the Layout Toolbar or by grabbing the watch in Layout Mode.")
                     } accessory: {
                         HStack(spacing: 10) {
                             GlassMenuPicker(
                                 title: "Wristwatch Hand",
-                                value: vr.wayvrWatchHand.title,
-                                selection: Binding(get: { vr.wayvrWatchHand }, set: { vr.wayvrWatchHand = $0 }),
-                                identifier: "vr-wayvr-hand"
+                                value: vr.overlayWatchHand.title,
+                                selection: Binding(get: { vr.overlayWatchHand }, set: { vr.overlayWatchHand = $0 }),
+                                identifier: "vr-overlay-hand"
                             ) {
-                                ForEach(VRWayvrWatchHand.allCases) { h in
+                                ForEach(VROverlayWatchHand.allCases) { h in
                                     Text(h.title).tag(h)
                                 }
                             }
-                            .disabled(!vr.wayvrWatchEnabled)
-                            .opacity(vr.wayvrWatchEnabled ? 1.0 : 0.5)
+                            .disabled(!vr.overlayWatchEnabled)
+                            .opacity(vr.overlayWatchEnabled ? 1.0 : 0.5)
 
                             Toggle("Wristwatch",
-                                   isOn: Binding(get: { vr.wayvrWatchEnabled }, set: { vr.wayvrWatchEnabled = $0 }))
+                                   isOn: Binding(get: { vr.overlayWatchEnabled }, set: { vr.overlayWatchEnabled = $0 }))
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                                 .pointerCursor()
-                                .accessibilityIdentifier("vr-wayvr-watch-enabled")
+                                .accessibilityIdentifier("vr-overlay-watch-enabled")
                         }
                     }
 
@@ -1107,11 +1107,11 @@ struct VRView: View {
                     } accessory: {
                         GlassMenuPicker(
                             title: "Layout Mode Shortcut",
-                            value: vr.wayvrShortcut.title,
-                            selection: Binding(get: { vr.wayvrShortcut }, set: { vr.wayvrShortcut = $0 }),
-                            identifier: "vr-wayvr-shortcut"
+                            value: vr.overlayShortcut.title,
+                            selection: Binding(get: { vr.overlayShortcut }, set: { vr.overlayShortcut = $0 }),
+                            identifier: "vr-overlay-shortcut"
                         ) {
-                            ForEach(VRWayvrShortcut.allCases) { s in
+                            ForEach(VROverlayShortcut.allCases) { s in
                                 Text(s.title).tag(s)
                             }
                         }
@@ -1126,12 +1126,12 @@ struct VRView: View {
                     } accessory: {
                         HStack(spacing: 10) {
                             Slider(
-                                value: Binding(get: { Double(vr.wayvrOpacity) }, set: { vr.wayvrOpacity = Int($0.rounded()) }),
+                                value: Binding(get: { Double(vr.overlayOpacity) }, set: { vr.overlayOpacity = Int($0.rounded()) }),
                                 in: 50...100,
                                 step: 5
                             )
                             .frame(width: 150)
-                            Text("\(vr.wayvrOpacity)%")
+                            Text("\(vr.overlayOpacity)%")
                                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(width: 44, alignment: .trailing)
@@ -1147,11 +1147,11 @@ struct VRView: View {
                     } accessory: {
                         GlassMenuPicker(
                             title: "Default Screen Curvature",
-                            value: vr.wayvrCurve.title,
-                            selection: Binding(get: { vr.wayvrCurve }, set: { vr.wayvrCurve = $0 }),
-                            identifier: "vr-wayvr-curve"
+                            value: vr.overlayCurve.title,
+                            selection: Binding(get: { vr.overlayCurve }, set: { vr.overlayCurve = $0 }),
+                            identifier: "vr-overlay-curve"
                         ) {
-                            ForEach(VRWayvrCurvature.allCases) { c in
+                            ForEach(VROverlayCurvature.allCases) { c in
                                 Text(c.title).tag(c)
                             }
                         }
@@ -1160,17 +1160,17 @@ struct VRView: View {
                     ObeliskCardDivider()
 
                     ObeliskRow(title: "Mac Desktop Audio in VR") {
-                        SymbolTile(name: "speaker.wave.3.fill", colors: vr.wayvrDeskAudio != .off ? TileColors.green : TileColors.graphite)
+                        SymbolTile(name: "speaker.wave.3.fill", colors: vr.overlayDeskAudio != .off ? TileColors.green : TileColors.graphite)
                     } detail: {
                         Text("Mixes Mac apps (Discord, YouTube, Spotify) into your Quest headset alongside VRChat while connected.")
                     } accessory: {
                         GlassMenuPicker(
                             title: "Mac Desktop Audio in VR",
-                            value: vr.wayvrDeskAudio.title,
-                            selection: Binding(get: { vr.wayvrDeskAudio }, set: { vr.wayvrDeskAudio = $0 }),
-                            identifier: "vr-wayvr-audio"
+                            value: vr.overlayDeskAudio.title,
+                            selection: Binding(get: { vr.overlayDeskAudio }, set: { vr.overlayDeskAudio = $0 }),
+                            identifier: "vr-overlay-audio"
                         ) {
-                            ForEach(VRWayvrDeskAudio.allCases) { a in
+                            ForEach(VROverlayDeskAudio.allCases) { a in
                                 Text(a.title).tag(a)
                             }
                         }
@@ -1179,16 +1179,16 @@ struct VRView: View {
                     ObeliskCardDivider()
 
                     ObeliskRow(title: "XSOverlay Notifications") {
-                        SymbolTile(name: "bell.badge.fill", colors: vr.wayvrNotifications ? TileColors.blue : TileColors.graphite)
+                        SymbolTile(name: "bell.badge.fill", colors: vr.overlayNotifications ? TileColors.blue : TileColors.graphite)
                     } detail: {
                         Text("Listens on 127.0.0.1:42069 for standard XSOverlay JSON notifications (VRCX, Discord relays, and VRChat tools) and shows click-through floating HUD toasts in VR.")
                     } accessory: {
                         Toggle("XSOverlay Notifications",
-                               isOn: Binding(get: { vr.wayvrNotifications }, set: { vr.wayvrNotifications = $0 }))
+                               isOn: Binding(get: { vr.overlayNotifications }, set: { vr.overlayNotifications = $0 }))
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .pointerCursor()
-                            .accessibilityIdentifier("vr-wayvr-notifications")
+                            .accessibilityIdentifier("vr-overlay-notifications")
                     }
 
                     ObeliskCardDivider()

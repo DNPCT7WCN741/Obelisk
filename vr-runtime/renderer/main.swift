@@ -3651,6 +3651,10 @@ struct LobbyQuad { var corners: [SIMD4<Float>]; let texture: MTLTexture }
 
 @available(macOS 13.0, *)
 final class DesktopCapture: NSObject, SCStreamOutput {
+    // Display discovery completes asynchronously. A panel can be hidden or its
+    // frame rate changed while waiting for ScreenCaptureKit to return a display.
+    private let controlLock = NSLock()
+    private var stopped = false
     private var stream: SCStream?
     private var lastCfg: SCStreamConfiguration?
     private let lock = NSLock()
@@ -3660,10 +3664,11 @@ final class DesktopCapture: NSObject, SCStreamOutput {
     var failed: String?
     var onFrame: ((CVPixelBuffer) -> Void)?
     var displayID: CGDirectDisplayID = CGMainDisplayID()
-    var targetFps: Int = 0
+    private var targetFps: Int = 0
     private var tries = 0
 
     func setFps(_ fps: Int) {
+        controlLock.lock(); defer { controlLock.unlock() }
         let clamped = max(10, min(60, fps))
         targetFps = clamped
         guard let s = stream, let cfg = lastCfg else { return }
@@ -3684,6 +3689,8 @@ final class DesktopCapture: NSObject, SCStreamOutput {
             return
         }
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [self] content, err in
+            controlLock.lock(); defer { controlLock.unlock() }
+            guard !stopped else { return }
             // Un monitor virtual recién creado tarda un momento en aparecer
             if let content, displayID != CGMainDisplayID(), !content.displays.contains(where: { $0.displayID == displayID }), tries < 8 {
                 tries += 1
@@ -3723,7 +3730,15 @@ final class DesktopCapture: NSObject, SCStreamOutput {
         }
     }
 
-    func stop() { stream?.stopCapture(completionHandler: nil); stream = nil; lock.lock(); latest = nil; lock.unlock() }
+    func stop() {
+        controlLock.lock()
+        stopped = true
+        let current = stream
+        stream = nil
+        controlLock.unlock()
+        current?.stopCapture(completionHandler: nil)
+        lock.lock(); latest = nil; lock.unlock()
+    }
 
     var frame: CVPixelBuffer? { lock.lock(); defer { lock.unlock() }; return latest }
 
@@ -4396,6 +4411,8 @@ final class Lobby {
         return name
     }
     func tick2D(gameActive: Bool) {
+        // Per-panel capture rates belong to the game layout, not the desktop lobby.
+        if inGame && !gameActive { winFpsOverrides.removeAll() }
         inGame = gameActive
         DeskEncoder.setGameActive(gameActive)
         let now = DispatchTime.now().uptimeNanoseconds
@@ -4460,12 +4477,15 @@ final class Lobby {
             }
         }
         var remoteSpaceDrag: Any = NSNull()
+        var remoteSpaceDragBinding: Any = NSNull()
         var remoteSpaceDragRev = 0
         var remoteSpaceDragResetRev = 0
         if let sdTxt = try? String(contentsOfFile: "space-drag.txt", encoding: .utf8) {
             let parts = sdTxt.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\t")
             if parts.count >= 2, let mode = Int(parts[0]), let rev = Int(parts[1]), rev > 0 {
-                remoteSpaceDrag = max(0, min(2, mode))
+                // Older VRmin clients clamp unknown values to right-stick drag.
+                remoteSpaceDrag = (0...2).contains(mode) ? mode : 0
+                remoteSpaceDragBinding = (0...4).contains(mode) ? mode : 0
                 remoteSpaceDragRev = rev
             }
             if parts.count >= 3, let rrev = Int(parts[2]), rrev > 0 {
@@ -4539,6 +4559,7 @@ final class Lobby {
                                   "remoteCableOnly": remoteCableOnly, "remoteCableOnlyRev": remoteCableOnlyRev,
                                   "remoteHeight": remoteHeight, "remoteHeightRev": remoteHeightRev,
                                   "remoteSpaceDrag": remoteSpaceDrag, "remoteSpaceDragRev": remoteSpaceDragRev,
+                                  "remoteSpaceDragBinding": remoteSpaceDragBinding,
                                   "remoteSpaceDragResetRev": remoteSpaceDragResetRev,
                                   "remoteTransport": remoteTransport, "remoteAbr": remoteAbr,
                                   "remoteDisplayLock": remoteDisplayLock, "remoteDeskSharpen": remoteDeskSharpen,
@@ -4614,7 +4635,7 @@ final class Lobby {
         let enc = DeskEncoder(send: { [weak self] d in self?.sendNative(d) }, streamId: sid, bitrate: 20_000_000)
         let c = DesktopCapture()
         c.displayID = dispRemap[sid] ?? Self.displayID(sid)
-        if let fps = winFpsOverrides[sid] { c.targetFps = fps }
+        if let fps = winFpsOverrides[sid] { c.setFps(fps) }
         c.onFrame = { pb in enc.encode(pb) }
         c.start()
         dispStreams[sid] = (c, enc)
@@ -4629,7 +4650,11 @@ final class Lobby {
 
     private func startMonitor() {
         guard #available(macOS 13.0, *) else { monErr = tr("Necesita macOS 13 o más nuevo", "Requires macOS 13 or newer"); return }
-        if monitor.displayID != 0 { monEncoder.requestKey(); return }
+        if monitor.displayID != 0 {
+            monEncoder.requestKey()
+            if monCapture == nil { startMonCapture() }
+            return
+        }
         if let e = monitor.create(aspect: monAspect) { monErr = e; print("[monitor] \(e)"); return }
         monErr = ""
         if monEncoder == nil { monEncoder = DeskEncoder(send: { [weak self] d in self?.sendNative(d) }, streamId: VirtualMonitor.streamId, bitrate: 20_000_000) }
@@ -4641,16 +4666,24 @@ final class Lobby {
         (monCapture as? DesktopCapture)?.stop()
         let c = DesktopCapture()
         c.displayID = monitor.displayID
-        if let fps = winFpsOverrides[VirtualMonitor.streamId] { c.targetFps = fps }
+        if let fps = winFpsOverrides[VirtualMonitor.streamId] { c.setFps(fps) }
         let enc = monEncoder!
         c.onFrame = { pb in enc.encode(pb) }
         c.start()
         monCapture = c
     }
 
-    func stopMonitor() {
+    // Hiding a panel pauses capture. Removing the display would move its
+    // windows back to the main screen, so only destroy it on explicit close.
+    private func pauseMonCapture() {
         guard #available(macOS 13.0, *) else { return }
-        (monCapture as? DesktopCapture)?.stop(); monCapture = nil
+        (monCapture as? DesktopCapture)?.stop()
+        monCapture = nil
+    }
+
+    func stopMonitor() {
+        pauseMonCapture()
+        winFpsOverrides[VirtualMonitor.streamId] = nil
         monitor.destroy()
     }
 
@@ -4665,7 +4698,7 @@ final class Lobby {
             if monitor.displayID != 0, monitor.apply(aspect: aspect) {
                 // La captura arranca de nuevo con la resolución nueva (después de que macOS la aplique)
                 queue.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                    guard let self, self.monitor.displayID != 0 else { return }
+                    guard let self, self.monitor.displayID != 0, self.monCapture != nil else { return }
                     self.startMonCapture()
                 }
             }
@@ -4738,6 +4771,7 @@ final class Lobby {
 
     func stopWindows() {
         guard #available(macOS 13.0, *) else { return }
+        pendingWins.removeAll()
         for sid in Array(dispStreams.keys) { stopDisplay(sid) }
         for (_, st) in winStreams { (st as? WindowStream)?.stop() }
         winStreams = [:]
@@ -4861,7 +4895,10 @@ final class Lobby {
             if let sid = m.id, let w = m.w, let h = m.h { resizeFor(sid, qw: w, qh: h) }
         case "win":
             guard #available(macOS 13.0, *), let sid = m.id else { return }
-            if sid == VirtualMonitor.streamId { if m.on == true { startMonitor() }; return }
+            if sid == VirtualMonitor.streamId {
+                if m.on == true { startMonitor() } else { pauseMonCapture() }
+                return
+            }
             if Self.isDisplay(sid) { if m.on == true { startDisplay(sid) } else { stopDisplay(sid) }; return }
             if m.on == true {
                 if let st = winStreams[sid] as? WindowStream { st.encoder.requestKey(); return }
@@ -4907,7 +4944,7 @@ final class Lobby {
                 (winStreams[sid] as? WindowStream)?.setFps(fps)
             }
         case "xstest":
-            sendXSToast(title: "XSOverlay Notifications Active", content: "UDP 42069 listener ready for VRCX, Discord relays & macOS events.", app: "Obelisk FX", timeout: 4.0, opacity: 0.96)
+            sendXSToast(title: "Test notification", content: "This is where your in-game notifications appear.", app: "Obelisk FX", timeout: 4.0, opacity: 0.96)
         case "scanwins":
             winScanAt = DispatchTime.now().uptimeNanoseconds
             scanWindows()
@@ -7700,7 +7737,8 @@ final class OverlayConfig {
     private var enabled = true
     private var watchEnabled = true
     private var watchHand = 0            // 0 = left wrist, 1 = right wrist
-    private var shortcut = "menu2x"      // "menu2x", "y2x", "watchOnly"
+    private static let shortcuts = ["y2x", "x2x", "menu2x", "watchOnly"]
+    private var shortcut = "y2x"
     private var opacity = 100            // 50...100
     private var curve = 1                // 0 = flat, 1 = subtle, 2 = curved
     private var deskAudio = 0            // 0 = mac/off, 1 = quest, 2 = both
@@ -7720,16 +7758,15 @@ final class OverlayConfig {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
               let mtime = attrs[.modificationDate] as? Date else { return }
         lock.lock()
-        if let prev = lastMtime, prev == mtime { lock.unlock(); return }
-        lastMtime = mtime
-        lock.unlock()
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+        defer { lock.unlock() }
+        guard lastMtime != mtime,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        lock.lock()
+        lastMtime = mtime
         if let v = o["enabled"] as? Bool { enabled = v }
         if let v = o["watchEnabled"] as? Bool { watchEnabled = v }
         if let v = o["watchHand"] as? Int { watchHand = max(0, min(1, v)) }
-        if let v = o["shortcut"] as? String, ["menu2x", "y2x", "watchOnly"].contains(v) { shortcut = v }
+        if let v = o["shortcut"] as? String, Self.shortcuts.contains(v) { shortcut = v }
         if let v = o["opacity"] as? Int { opacity = max(50, min(100, v)) }
         if let v = o["curve"] as? Int { curve = max(0, min(2, v)) }
         if let v = o["deskAudio"] as? Int {
@@ -7738,15 +7775,17 @@ final class OverlayConfig {
         }
         if let v = o["notifications"] as? Bool { notifications = v }
         if let r = o["rev"] as? Int { rev = max(rev, r) } else { rev += 1 }
-        lock.unlock()
     }
 
     func applyFromQuest(enabled: Bool?, watchEnabled: Bool? = nil, watchHand: Int?, shortcut: String?, opacity: Int?, curve: Int?, deskAudio: Int?) {
+        // Merge partial Quick Settings changes with the latest Mac settings, even
+        // when the regular lobby poll has not yet seen the file.
+        pollConfigFile()
         lock.lock()
         if let v = enabled { self.enabled = v }
         if let v = watchEnabled { self.watchEnabled = v }
         if let v = watchHand { self.watchHand = max(0, min(1, v)) }
-        if let v = shortcut, ["menu2x", "y2x", "watchOnly"].contains(v) { self.shortcut = v }
+        if let v = shortcut, Self.shortcuts.contains(v) { self.shortcut = v }
         if let v = opacity { self.opacity = max(50, min(100, v)) }
         if let v = curve { self.curve = max(0, min(2, v)) }
         if let v = deskAudio {
@@ -7759,14 +7798,10 @@ final class OverlayConfig {
             "opacity": self.opacity, "curve": self.curve, "deskAudio": self.deskAudio,
             "notifications": self.notifications, "rev": self.rev
         ]
-        lock.unlock()
         if let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: "overlay-config.json"), options: .atomic)
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: "overlay-config.json"),
-               let m = attrs[.modificationDate] as? Date {
-                lock.lock(); lastMtime = m; lock.unlock()
-            }
         }
+        lock.unlock()
         var hostMsg = d
         hostMsg["qvb"] = "overlay"
         toHost(hostMsg)
@@ -7811,7 +7846,7 @@ struct InMsg: Decodable {
     let appVer: String?; let appCode: Int?; let model: String?
     let state: String?; let pct: Int?; let ver: String?
     // Bidirectional live preferences synced with Obelisk FX
-    let hud: Bool?; let frameGen: Int?; let cableOnly: Bool?; let mic: Bool?; let height: Double?; let spaceDrag: Int?
+    let hud: Bool?; let frameGen: Int?; let cableOnly: Bool?; let mic: Bool?; let height: Double?; let spaceDrag: Int?; let spaceDragBinding: Int?
     let transport: String?; let abr: Bool?; let displayLock: Bool?; let deskSharpen: Bool?
     // Direct Mac VR gameplay recording (synced between Quest GameMenuUi & Obelisk VR)
     let recAction: String?; let recRes: String?; let recFps: Int?; let recMbps: Int?
@@ -9845,7 +9880,7 @@ func handleQuestMessage(_ line: Data, fromWeb: Bool = false) {
         if let fg = m.frameGen { o["frameGen"] = max(0, min(2, fg)) }
         if let c = m.cableOnly { o["cableOnly"] = c }
         if let ht = m.height { o["height"] = ht > 0.5 ? ht : 0.0 }
-        if let sd = m.spaceDrag { o["spaceDrag"] = max(0, min(2, sd)) }
+        if let sd = m.spaceDragBinding ?? m.spaceDrag, (0...4).contains(sd) { o["spaceDrag"] = sd }
         if let tr = m.transport, ["auto", "udp", "tcp"].contains(tr.lowercased()) {
             let v = tr.lowercased(); o["transport"] = v
             if TRANSPORT_MODE != v { TRANSPORT_MODE = v; shared.requestKey() }
@@ -9902,7 +9937,7 @@ func handleQuestMessage(_ line: Data, fromWeb: Bool = false) {
         Typing.post(text: m.text, key: m.k, mods: m.mods ?? [])
     } else if m.type == "winkey", let id = m.id {
         renderQueue.async { renderer.lobby?.requestWinKey(id) }
-    } else if ["launch", "report", "quitgame", "desk", "mouse", "win", "wmouse", "wsize", "monitor", "depth3d", "deskcfg", "settings", "deskdisp", "dispswap", "scanwins"].contains(m.type) {
+    } else if ["launch", "report", "quitgame", "desk", "mouse", "win", "wmouse", "wsize", "winfps", "xstest", "monitor", "depth3d", "deskcfg", "settings", "deskdisp", "dispswap", "scanwins"].contains(m.type) {
         renderQueue.async { renderer.lobby?.handle2D(m) }
     } else if m.type == "pose", let id = m.id, let vs = m.views {
         DisplayLock.shared.notePoseArrival()

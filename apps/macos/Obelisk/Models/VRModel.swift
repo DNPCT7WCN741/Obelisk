@@ -146,6 +146,8 @@ enum VRFrameGenMode: Int, CaseIterable, Identifiable, Sendable {
 
 enum VRSpaceDragMode: Int, CaseIterable, Identifiable, Sendable {
     case off = 0
+    case leftGripX = 3
+    case rightGripA = 4
     case leftStick = 1
     case rightStick = 2
 
@@ -154,8 +156,23 @@ enum VRSpaceDragMode: Int, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .off: "Off"
+        case .leftGripX: "Left Grip + X"
+        case .rightGripA: "Right Grip + A"
         case .leftStick: "Left Stick"
         case .rightStick: "Right Stick"
+        }
+    }
+
+    var instructions: String {
+        switch self {
+        case .off:
+            "Choose a grip and button to move your playspace without pressing a thumbstick, or use a stick click."
+        case .leftGripX:
+            "Hold left Grip, then hold X and move your hand. Keep Grip held and double-tap X to reset."
+        case .rightGripA:
+            "Hold right Grip, then hold A and move your hand. Keep Grip held and double-tap A to reset."
+        case .leftStick, .rightStick:
+            "Hold the selected thumbstick down and move your hand. Double-click the stick to reset."
         }
     }
 }
@@ -258,16 +275,29 @@ enum VROverlayWatchHand: Int, CaseIterable, Identifiable, Sendable {
 }
 
 enum VROverlayShortcut: String, CaseIterable, Identifiable, Sendable {
-    case doubleTapMenu = "menu2x"
     case doubleTapY = "y2x"
+    case doubleTapX = "x2x"
+    case doubleTapMenu = "menu2x"
     case watchOnly = "watchOnly"
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .doubleTapMenu: "Double-Tap Left Menu"
-        case .doubleTapY: "Double-Tap Left Y"
-        case .watchOnly: "Wristwatch Only"
+        case .doubleTapY: "Double-Tap Y"
+        case .doubleTapX: "Double-Tap X"
+        case .watchOnly: "No Button Shortcut"
+        }
+    }
+
+    func instructions(watchEnabled: Bool) -> String {
+        switch self {
+        case .doubleTapY: "Double-tap Y to show or hide unpinned windows and the Layout Toolbar."
+        case .doubleTapX: "Double-tap X to show or hide unpinned windows and the Layout Toolbar."
+        case .doubleTapMenu: "Double-tap Left Menu to show or hide unpinned windows and the Layout Toolbar."
+        case .watchOnly:
+            watchEnabled ? "Use the wristwatch or VRmin Quick Settings to toggle Layout Mode."
+                : "Hold Left Menu and toggle Layout Mode in VRmin Quick Settings."
         }
     }
 }
@@ -1211,7 +1241,7 @@ final class VRModel {
         }
     }
 
-    /// OVR Advanced Settings–style playspace drag (`off`, `leftStick`, `rightStick`), synced live with VRmin.
+    /// Playspace drag binding, synced live with VRmin.
     var spaceDragMode: VRSpaceDragMode {
         didSet {
             defaults.set(spaceDragMode.rawValue, forKey: Keys.spaceDragMode)
@@ -1338,28 +1368,28 @@ final class VRModel {
     var overlayEnabled: Bool {
         didSet {
             defaults.set(overlayEnabled, forKey: Keys.overlayEnabled)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayWatchEnabled: Bool {
         didSet {
             defaults.set(overlayWatchEnabled, forKey: Keys.overlayWatchEnabled)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayWatchHand: VROverlayWatchHand {
         didSet {
             defaults.set(overlayWatchHand.rawValue, forKey: Keys.overlayWatchHand)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayShortcut: VROverlayShortcut {
         didSet {
             defaults.set(overlayShortcut.rawValue, forKey: Keys.overlayShortcut)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
@@ -1368,28 +1398,28 @@ final class VRModel {
             let clamped = max(50, min(100, overlayOpacity))
             if overlayOpacity != clamped { overlayOpacity = clamped; return }
             defaults.set(overlayOpacity, forKey: Keys.overlayOpacity)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayCurve: VROverlayCurvature {
         didSet {
             defaults.set(overlayCurve.rawValue, forKey: Keys.overlayCurve)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayDeskAudio: VROverlayDeskAudio {
         didSet {
             defaults.set(overlayDeskAudio.rawValue, forKey: Keys.overlayDeskAudio)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
     var overlayNotifications: Bool {
         didSet {
             defaults.set(overlayNotifications, forKey: Keys.overlayNotifications)
-            persistOverlayConfig(bumpRev: !syncingFromQuest)
+            persistOverlayConfig()
         }
     }
 
@@ -1660,10 +1690,19 @@ final class VRModel {
         recordingMicAudio = defaults.object(forKey: Keys.recMic) as? Bool ?? false
         recordingHudOverlay = defaults.object(forKey: Keys.recHud) as? Bool ?? false
         recordingSaveDir = defaults.string(forKey: Keys.recDir) ?? ""
+        // 0.6.5.4 used the old prefix. Never overwrite a newer choice.
+        for suffix in ["enabled", "watchEnabled", "watchHand", "shortcut", "opacity",
+                       "curve", "deskAudio", "notifications", "rev"] {
+            let key = "obelisk.vr.overlay." + suffix
+            if defaults.object(forKey: key) == nil,
+               let saved = defaults.object(forKey: "obelisk.vr.wayvr." + suffix) {
+                defaults.set(saved, forKey: key)
+            }
+        }
         overlayEnabled = defaults.object(forKey: Keys.overlayEnabled) as? Bool ?? true
         overlayWatchEnabled = defaults.object(forKey: Keys.overlayWatchEnabled) as? Bool ?? true
         overlayWatchHand = VROverlayWatchHand(rawValue: defaults.integer(forKey: Keys.overlayWatchHand)) ?? .left
-        overlayShortcut = VROverlayShortcut(rawValue: defaults.string(forKey: Keys.overlayShortcut) ?? "") ?? .doubleTapMenu
+        overlayShortcut = VROverlayShortcut(rawValue: defaults.string(forKey: Keys.overlayShortcut) ?? "") ?? .doubleTapY
         let storedOpacity = defaults.object(forKey: Keys.overlayOpacity) as? Int ?? 100
         overlayOpacity = max(50, min(100, storedOpacity))
         let storedCurve = defaults.object(forKey: Keys.overlayCurve) as? Int ?? 1
@@ -3022,7 +3061,9 @@ final class VRModel {
     }
 
     private func persistOverlayConfig(bumpRev: Bool = true) {
-        guard !AppIdentity.isTestHost else { return }
+        // The renderer has already written a complete snapshot for a headset update.
+        // Rewriting it once per property can overwrite newer Quick Settings changes.
+        guard !AppIdentity.isTestHost, !syncingFromQuest else { return }
         var rev = defaults.integer(forKey: Keys.overlayRev)
         if bumpRev || rev == 0 {
             rev += 1
@@ -3541,6 +3582,7 @@ final class VRModel {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     let curRev = self.defaults.integer(forKey: Keys.overlayRev)
+                    guard w.rev == 0 || w.rev >= curRev else { return }
                     if w.rev > curRev {
                         self.defaults.set(w.rev, forKey: Keys.overlayRev)
                     }

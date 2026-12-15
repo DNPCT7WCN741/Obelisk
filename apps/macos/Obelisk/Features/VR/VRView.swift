@@ -968,7 +968,7 @@ struct VRView: View {
                 ObeliskRow(title: "Playspace Drag") {
                     SymbolTile(name: "hand.draw.fill", colors: vr.spaceDragMode == .off ? TileColors.graphite : TileColors.violet)
                 } detail: {
-                    Text("Hold the selected thumbstick click and move your hand to drag your playspace (OVR Advanced Settings style). Double-click the stick or press Meta recenter to reset.")
+                    Text(vr.spaceDragMode.instructions)
                 } accessory: {
                     HStack(spacing: 8) {
                         if vr.spaceDragMode != .off {
@@ -1057,7 +1057,7 @@ struct VRView: View {
                 ObeliskRow(title: "In-Game Overlay") {
                     SymbolTile(name: "rectangle.on.rectangle", colors: vr.overlayEnabled ? TileColors.blue : TileColors.graphite)
                 } detail: {
-                    Text("XSOverlay-inspired Layout Mode and floating Mac screens inside VR games. Pointing at any unlocked overlay captures only that hand's laser without leaking clicks into VRChat.")
+                    Text("Use Layout Mode to arrange Mac windows in VR. Pin a window to keep it visible when you leave Layout Mode. Hold Left Menu for VRmin Quick Settings.")
                 } accessory: {
                     Toggle("In-Game Overlay",
                            isOn: Binding(get: { vr.overlayEnabled }, set: { vr.overlayEnabled = $0 }))
@@ -1103,7 +1103,7 @@ struct VRView: View {
                     ObeliskRow(title: "Layout Mode Shortcut") {
                         SymbolTile(name: "rectangle.on.rectangle.angled", colors: TileColors.gold)
                     } detail: {
-                        Text("Toggles XSOverlay-style Layout Mode to open the floating Layout Toolbar, arrange overlays, and toggle Pin/Lock modifiers (long-hold Left Menu still opens the full VRmin menu).")
+                        Text(vr.overlayShortcut.instructions(watchEnabled: vr.overlayWatchEnabled))
                     } accessory: {
                         GlassMenuPicker(
                             title: "Layout Mode Shortcut",
@@ -1196,7 +1196,11 @@ struct VRView: View {
                     ObeliskRow(title: "Overlay Controls") {
                         SymbolTile(name: "gamecontroller.fill", colors: TileColors.graphite)
                     } detail: {
-                        Text("Double-Tap Menu: Layout Mode (saves Layout 1–3 across restarts) · Per-window Pin (📌), Lock (🔒), Anchor (World/Head/L-Hand/R-Hand), Opacity & FPS (15/30/60) · Trigger: Left Click · A/X: Right Click · B/Y: Middle Click · Stick: 2D Scroll · Grip: Move · Grip + Stick: Push/Pull · Grip + Trigger + Stick: Resize & Curve.")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Click with Trigger, right-click with A/X, middle-click with B/Y and scroll with the stick.")
+                            Text("Hold Grip to move a window. Use the stick to push or pull it, or add Trigger to resize and curve it.")
+                            Text("Save up to three layouts. Set each window’s pin, lock, anchor, opacity and frame rate in the toolbar.")
+                        }
                     } accessory: {
                         EmptyView()
                     }

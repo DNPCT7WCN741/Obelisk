@@ -33,9 +33,11 @@ pub fn plan(
         ));
     }
     let root = LaunchDirectory::new(directory).map_err(shared_error)?;
-    let config = configuration_on(app, platform, branch).ok_or(LaunchError(
-        "backend.steam.launch.noCompatibleConfiguration".into(),
-    ))?;
+    let config = configuration_on(app, platform, branch)
+        .or_else(|| vr_only_configuration(app, platform))
+        .ok_or(LaunchError(
+            "backend.steam.launch.noCompatibleConfiguration".into(),
+        ))?;
     let target = root
         .resolve(
             platform,
@@ -87,6 +89,17 @@ pub(crate) fn configuration_on<'a>(
     preferred(of(branch))
         .or_else(|| branch.and_then(|_| preferred(of(None))))
         .or_else(|| preferred(options))
+}
+
+/// The VR entry of a game whose publisher gives `platform` no other way to
+/// start it, as Half-Life: Alyx does on Windows. Only starting a game falls
+/// back to it: a VR entry still says nothing of which build to install.
+fn vr_only_configuration(app: &AppInfo, platform: Platform) -> Option<&LaunchConfig> {
+    app.launch_configs
+        .iter()
+        .filter(|config| supports_platform(&config.os_list, platform))
+        .filter(|config| config.launch_type.eq_ignore_ascii_case("vr"))
+        .min_by_key(|config| config.os_arch.as_deref() == Some("32"))
 }
 
 /// The best of `options` to start: the best ranked type, then one that names
@@ -199,6 +212,35 @@ mod tests {
         );
         assert_eq!(plan.target.arguments, ["--title", "My game"]);
         assert!(!plan.target.is_application_bundle);
+    }
+
+    #[test]
+    fn starts_a_vr_entry_only_when_the_platform_has_no_other_game_entry() {
+        // Half-Life: Alyx publishes a "vr" entry and a Workshop Tools "editor"
+        // entry for Windows, and nothing else.
+        let root = tempfile::tempdir().unwrap();
+        file(root.path(), "game/bin/win64/hlvr.exe");
+        file(root.path(), "game/bin/win64/hlvrcfg.exe");
+        file(root.path(), "desktop.exe");
+        let vr_only = app(vec![
+            config("game/bin/win64/hlvr.exe", "windows", "vr"),
+            config("game/bin/win64/hlvrcfg.exe", "windows", "editor"),
+        ]);
+        let plan_vr = plan(&vr_only, Platform::Windows, None, root.path()).unwrap();
+        assert_eq!(
+            Path::new(&plan_vr.target.executable).file_name().unwrap(),
+            "hlvr.exe"
+        );
+
+        let both = app(vec![
+            config("game/bin/win64/hlvr.exe", "windows", "vr"),
+            config("desktop.exe", "windows", "default"),
+        ]);
+        let plan_both = plan(&both, Platform::Windows, None, root.path()).unwrap();
+        assert_eq!(
+            Path::new(&plan_both.target.executable).file_name().unwrap(),
+            "desktop.exe"
+        );
     }
 
     #[test]

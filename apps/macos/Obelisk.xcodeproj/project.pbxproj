@@ -17,6 +17,7 @@
 		0A890F610C2A8119379B1635 /* SteamCloudSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3409EA5B4C27A6B25FE802E /* SteamCloudSheets.swift */; };
 		0BA31F6C7988B5C45E9C96A7 /* XboxModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 325791BF1C2353E85C989FBF /* XboxModelTests.swift */; };
 		0BF358F727A5AB72FE492C37 /* XboxKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72284AA1B4CA71F77B3CBFB /* XboxKeychain.swift */; };
+		0EEBD5AAA74BA8EF156FDEBB /* SteamWorkshopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17AE282B198CA27EE621ACF8 /* SteamWorkshopView.swift */; };
 		133BBF2B0B2DE9BCC5ABE22B /* SteamArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47939AD0E720E95F3632E442 /* SteamArtwork.swift */; };
 		19A33D41514A29A9ED178097 /* EpicCloudTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2EC897F76968FDA3509B281 /* EpicCloudTests.swift */; };
 		1CDCEB892955B080CDAAAE7C /* GamepadNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511B9D24FBC99E858E0E718D /* GamepadNavigator.swift */; };
@@ -227,6 +228,7 @@
 		15F3297FD4BFB48F4C62413B /* GameOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameOverlay.swift; sourceTree = "<group>"; };
 		1614CF7FBF3DDD00B5219A01 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		16A6F83444F0837C6CB313CF /* CustomGamesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomGamesModel.swift; sourceTree = "<group>"; };
+		17AE282B198CA27EE621ACF8 /* SteamWorkshopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamWorkshopView.swift; sourceTree = "<group>"; };
 		1D235B6F4E5A025A004E6C44 /* VRControlsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VRControlsTests.swift; sourceTree = "<group>"; };
 		1D5405CB088EA19AD505B1A0 /* FriendsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsPanel.swift; sourceTree = "<group>"; };
 		1DC759FD0238E580F0191E23 /* PerformanceEstimates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceEstimates.swift; sourceTree = "<group>"; };
@@ -669,6 +671,7 @@
 				E4C60D88956954A74B9CC854 /* SteamGameDetailView.swift */,
 				94FC6A066FC924074EF9F63F /* SteamLoginView.swift */,
 				714DCB4122305280323834A2 /* SteamView.swift */,
+				17AE282B198CA27EE621ACF8 /* SteamWorkshopView.swift */,
 			);
 			path = Steam;
 			sourceTree = "<group>";
@@ -1161,6 +1164,7 @@
 				4153837C806F2E9BC86213F5 /* SteamModel.swift in Sources */,
 				A0D3BA00C7519C03084B1907 /* SteamSessionConnection.swift in Sources */,
 				930DE27176A2733EF201CA30 /* SteamView.swift in Sources */,
+				0EEBD5AAA74BA8EF156FDEBB /* SteamWorkshopView.swift in Sources */,
 				9BC8D029EA915E4F07B33970 /* StorefrontAccount.swift in Sources */,
 				EA298DFAB1DBDC9F5FB9A730 /* StorefrontBrowser.swift in Sources */,
 				34FC96E769D81044D6BA1273 /* StorefrontCards.swift in Sources */,

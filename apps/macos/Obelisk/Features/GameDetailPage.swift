@@ -11,19 +11,22 @@ extension EnvironmentValues {
 /// launch row and metrics beside the cover, then what only the storefront shows.
 /// Opened from the library, the page reveals itself around the cover flying
 /// in: the artwork settles, then the header and the content rise.
-struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Status: View, Content: View>: View {
+struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Status: View, Workshop: View, Content: View>: View {
     @Bindable var model: Model
     let game: Model.Game
     let size: String?
     /// Whether a game never played says so, rather than showing no last
     /// played date and no playtime.
     let showsUnplayed: Bool
+    /// Whether the Workshop pill tab is shown to the right of Launch Settings.
+    let showsWorkshop: Bool
     /// Title & SF Symbol for the secondary tab beside Launch Settings (e.g.
     /// "News" on Steam, "About" on Epic / GOG / Xbox).
     let secondaryTabTitle: String
     let secondaryTabSymbol: String
     private let context: GamePageContext<HeroArtwork, Cover>
     private let status: Status
+    private let workshop: Workshop
     private let content: Content
     @State private var appeared = false
     /// Active lower section tab when an installed Windows build is selected.
@@ -63,9 +66,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         context: GamePageContext<HeroArtwork, Cover>,
         size: String?,
         showsUnplayed: Bool = false,
+        showsWorkshop: Bool = false,
         secondaryTabTitle: String = L10n.string("ui.game.about"),
         secondaryTabSymbol: String = "info.circle",
         @ViewBuilder status: () -> Status,
+        @ViewBuilder workshop: () -> Workshop,
         @ViewBuilder content: () -> Content
     ) {
         self.model = model
@@ -73,9 +78,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         self.context = context
         self.size = size
         self.showsUnplayed = showsUnplayed
+        self.showsWorkshop = showsWorkshop
         self.secondaryTabTitle = secondaryTabTitle
         self.secondaryTabSymbol = secondaryTabSymbol
         self.status = status()
+        self.workshop = workshop()
         self.content = content()
     }
 
@@ -87,17 +94,45 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         showsUnplayed: Bool = false,
         secondaryTabTitle: String = L10n.string("ui.game.about"),
         secondaryTabSymbol: String = "info.circle",
+        @ViewBuilder status: () -> Status,
         @ViewBuilder content: () -> Content
-    ) where Status == EmptyView {
+    ) where Workshop == EmptyView {
         self.init(
             model: model,
             game: game,
             context: context,
             size: size,
             showsUnplayed: showsUnplayed,
+            showsWorkshop: false,
+            secondaryTabTitle: secondaryTabTitle,
+            secondaryTabSymbol: secondaryTabSymbol,
+            status: status,
+            workshop: { EmptyView() },
+            content: content
+        )
+    }
+
+    init(
+        model: Model,
+        game: Model.Game,
+        context: GamePageContext<HeroArtwork, Cover>,
+        size: String?,
+        showsUnplayed: Bool = false,
+        secondaryTabTitle: String = L10n.string("ui.game.about"),
+        secondaryTabSymbol: String = "info.circle",
+        @ViewBuilder content: () -> Content
+    ) where Status == EmptyView, Workshop == EmptyView {
+        self.init(
+            model: model,
+            game: game,
+            context: context,
+            size: size,
+            showsUnplayed: showsUnplayed,
+            showsWorkshop: false,
             secondaryTabTitle: secondaryTabTitle,
             secondaryTabSymbol: secondaryTabSymbol,
             status: { EmptyView() },
+            workshop: { EmptyView() },
             content: content
         )
     }
@@ -173,7 +208,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
             await loadVRModeState()
         }
         .onChange(of: game.id) { _, _ in
-            detailTab = .launchSettings
+            detailTab = selectedWindowsReceipt != nil ? .launchSettings : .storefront
             crashDiagnosis = nil
             diagnosedSessionId = nil
             dlssRevertedMessage = nil
@@ -210,9 +245,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 }
                 return false
             case .tertiary:
-                if selectedWindowsReceipt != nil {
+                let tabs = availableDetailTabs
+                if tabs.count > 1, let index = tabs.firstIndex(of: effectiveDetailTab) {
+                    let next = tabs[(index + 1) % tabs.count]
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                        detailTab = detailTab == .launchSettings ? .storefront : .launchSettings
+                        detailTab = next
                     }
                     return true
                 }
@@ -235,6 +272,25 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     private var selectedWindowsReceipt: InstallationReceipt<Model.Store.GameID>? {
         guard let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
         return receipt
+    }
+
+    private var availableDetailTabs: [GameDetailTab] {
+        var tabs: [GameDetailTab] = []
+        if selectedWindowsReceipt != nil {
+            tabs.append(.launchSettings)
+        }
+        if showsWorkshop {
+            tabs.append(.workshop)
+        }
+        tabs.append(.storefront)
+        return tabs
+    }
+
+    private var effectiveDetailTab: GameDetailTab {
+        if availableDetailTabs.contains(detailTab) {
+            return detailTab
+        }
+        return selectedWindowsReceipt != nil ? .launchSettings : .storefront
     }
 
     private var selectedWindowsReceiptKey: String {
@@ -496,14 +552,19 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             status
-            if selectedWindowsReceipt != nil {
+            if availableDetailTabs.count > 1 {
                 VStack(alignment: .leading, spacing: 20) {
                     GameDetailSectionSwitch(
-                        selection: $detailTab,
+                        selection: Binding(
+                            get: { effectiveDetailTab },
+                            set: { detailTab = $0 }
+                        ),
+                        showsLaunchSettings: selectedWindowsReceipt != nil,
+                        showsWorkshop: showsWorkshop,
                         secondaryTitle: secondaryTabTitle,
                         secondarySymbol: secondaryTabSymbol
                     )
-                    switch detailTab {
+                    switch effectiveDetailTab {
                     case .launchSettings:
                         if let launchSettingsModel = inlineLaunchSettings {
                             LaunchSettingsInlineView(
@@ -512,6 +573,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                                 isLaunchingInVR: willLaunchInVR
                             )
                         }
+                    case .workshop:
+                        workshop
                     case .storefront:
                         content
                             .environment(\.hidesDetailSectionTitle, true)

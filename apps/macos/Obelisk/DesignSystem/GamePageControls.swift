@@ -145,26 +145,40 @@ struct GameBuildSwitch: View {
 }
 
 /// Switches a game's lower section between Launch Settings (default for
-/// installed Windows builds) and the storefront's News / About view.
+/// installed Windows builds), Steam Workshop (when supported), and the
+/// storefront's News / About view.
 enum GameDetailTab: Hashable {
     case launchSettings
+    case workshop
     case storefront
 }
 
 struct GameDetailSectionSwitch: View {
     @Binding var selection: GameDetailTab
+    var showsLaunchSettings = true
+    var showsWorkshop = false
     let secondaryTitle: String
     let secondarySymbol: String
     @Namespace private var highlight
 
     var body: some View {
         HStack(spacing: 2) {
-            segment(
-                tab: .launchSettings,
-                icon: "slider.horizontal.3",
-                title: L10n.string("ui.launch_settings.title"),
-                identifier: "game-detail-tab-launch-settings"
-            )
+            if showsLaunchSettings {
+                segment(
+                    tab: .launchSettings,
+                    icon: "slider.horizontal.3",
+                    title: L10n.string("ui.launch_settings.title"),
+                    identifier: "game-detail-tab-launch-settings"
+                )
+            }
+            if showsWorkshop {
+                segment(
+                    tab: .workshop,
+                    icon: "puzzlepiece.extension.fill",
+                    title: L10n.string("ui.game.workshop"),
+                    identifier: "game-detail-tab-workshop"
+                )
+            }
             segment(
                 tab: .storefront,
                 icon: secondarySymbol,

@@ -56,6 +56,9 @@ pub struct Config {
     /// Set for a Windows game, which runs in Obelisk's Wine runtime.
     #[serde(default)]
     pub wine: Option<wine::Config>,
+    /// Shared read-only Steam Workshop root (`<library>/SteamWorkshop/steamapps/workshop`).
+    #[serde(default)]
+    pub workshop: Option<PathBuf>,
 }
 
 /// Where the pinned Steam client keeps its files under the `HOME` it runs
@@ -158,6 +161,9 @@ impl Startup {
         }
         // A cache that cannot be kept only costs the launch its head start.
         let _ = prepared.enable_licenses(&config.cache, id);
+        if let Some(workshop) = &config.workshop {
+            let _ = prepared.enable_workshop(workshop);
+        }
         self.check_cancelled()?;
         let service = format!(
             "com.zagrios.obelisk.discovery.{}",

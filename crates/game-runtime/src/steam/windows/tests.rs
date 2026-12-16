@@ -90,7 +90,12 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
 
     use wine::Storefront;
     assert_eq!(
-        Prefix { install: &install }.prerequisites().unwrap(),
+        Prefix {
+            install: &install,
+            workshop: Path::new(""),
+        }
+        .prerequisites()
+        .unwrap(),
         [wine::Prerequisite {
             id:
                 r"HKEY_LOCAL_MACHINE\Software\Valve\Steam\Apps\CommonRedist\vcredist\2022\x64 14.51"
@@ -98,7 +103,15 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
             programs: vec![(redist.join("VC_redist.x64.exe"), "/q /norestart".into())],
         }]
     );
-    assert_eq!(Prefix { install: &root }.prerequisites().unwrap(), []);
+    assert_eq!(
+        Prefix {
+            install: &root,
+            workshop: Path::new("")
+        }
+        .prerequisites()
+        .unwrap(),
+        []
+    );
 }
 
 #[test]

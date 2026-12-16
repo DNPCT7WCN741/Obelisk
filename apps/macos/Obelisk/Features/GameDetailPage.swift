@@ -462,7 +462,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                         if let launchSettingsModel = inlineLaunchSettings {
                             LaunchSettingsInlineView(
                                 model: launchSettingsModel,
-                                installDirectory: selectedWindowsReceipt?.directory
+                                installDirectory: selectedWindowsReceipt?.directory,
+                                isLaunchingInVR: willLaunchInVR
                             )
                         }
                     case .storefront:

@@ -214,6 +214,7 @@ struct LaunchSettingsSheet: View {
 struct LaunchSettingsInlineView: View {
     @Bindable var model: LaunchSettingsModel
     var installDirectory: String? = nil
+    var isLaunchingInVR: Bool? = nil
     var offersProtonExperimental: Bool = LaunchSettingsSheet.liveOffersProtonExperimental
     var offersProtonGe: Bool = LaunchSettingsSheet.liveOffersProtonGe
 
@@ -221,6 +222,7 @@ struct LaunchSettingsInlineView: View {
         LaunchSettingsFormView(
             model: model,
             installDirectory: installDirectory,
+            isLaunchingInVR: isLaunchingInVR,
             offersProtonExperimental: offersProtonExperimental,
             offersProtonGe: offersProtonGe,
             presentation: .inline
@@ -241,6 +243,7 @@ private struct LaunchSettingsFormView: View {
 
     @Bindable var model: LaunchSettingsModel
     var installDirectory: String? = nil
+    var isLaunchingInVR: Bool? = nil
     let offersProtonExperimental: Bool
     let offersProtonGe: Bool
     let presentation: Presentation
@@ -306,6 +309,7 @@ private struct LaunchSettingsFormView: View {
                 ObeliskCard { translatorRow }
             }
             SheetSection(title: L10n.string("ui.launch_settings.graphics")) {
+                let hidesDesktopGraphicsOptions = isLaunchingInVR ?? (settings.vrMode != .off && settings.vrMode != .auto)
                 ObeliskCard {
                     graphicsRow(settings)
                     if model.graphicsOffer?.options.contains(.rayTracing) == true {
@@ -316,7 +320,7 @@ private struct LaunchSettingsFormView: View {
                         ObeliskCardDivider()
                         dlssMetalFxRow(settings)
                     }
-                    if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
+                    if !hidesDesktopGraphicsOptions && model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
                         ObeliskCardDivider()
                         metalfxSpatialRow(settings)
                     }
@@ -324,11 +328,11 @@ private struct LaunchSettingsFormView: View {
                         ObeliskCardDivider()
                         lowLatencyRow(settings)
                     }
-                    if let lowest = model.engineOffer?.lowestRenderPercent {
+                    if !hidesDesktopGraphicsOptions, let lowest = model.engineOffer?.lowestRenderPercent {
                         ObeliskCardDivider()
                         renderPercentRow(settings, lowest: lowest)
                     }
-                    if model.engineOffer?.metalfx == true {
+                    if !hidesDesktopGraphicsOptions && model.engineOffer?.metalfx == true {
                         ObeliskCardDivider()
                         metalfxSpatialRow(settings)
                         if #available(macOS 26.0, *) {
@@ -340,7 +344,7 @@ private struct LaunchSettingsFormView: View {
                         ObeliskCardDivider()
                         emulateModesRow(settings)
                     }
-                    if model.graphicsOffer?.options.contains(.frameCap) == true {
+                    if !hidesDesktopGraphicsOptions && model.graphicsOffer?.options.contains(.frameCap) == true {
                         ObeliskCardDivider()
                         frameCapRow(settings)
                     }

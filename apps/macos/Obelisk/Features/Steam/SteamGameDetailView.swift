@@ -22,7 +22,9 @@ struct SteamGameDetailView: View {
             game: game,
             context: context,
             size: sizeText,
-            showsUnplayed: true
+            showsUnplayed: true,
+            secondaryTabTitle: L10n.string("ui.game.news"),
+            secondaryTabSymbol: "newspaper"
         ) {
             if model.isLoadingDetails {
                 ProgressView(L10n.string("ui.steam.finding_files")).controlSize(.small)
@@ -36,8 +38,8 @@ struct SteamGameDetailView: View {
             }
 
             GameOperationStatus(installations: installations, game: game.appId)
-
-            newsSection
+        } content: {
+            SteamNewsSection(model: model, columns: Self.newsColumns)
         }
     }
 
@@ -46,20 +48,35 @@ struct SteamGameDetailView: View {
         let bytes = installations.selectedReceipt?.totalBytes ?? estimatedBytes
         return bytes > 0 ? GameFormatting.bytes(bytes) : "—"
     }
+}
 
-    private var newsSection: some View {
-        GamePageSection(title: L10n.string("ui.game.news")) {
-            if model.isLoadingNews {
-                ProgressView(L10n.string("ui.game.loading_news")).controlSize(.small)
-            } else if let error = model.newsError {
-                Text(L10n.message(error)).font(.system(size: 12)).foregroundStyle(.secondary)
-            } else if model.news.isEmpty {
-                Text(L10n.string("ui.game.no_recent_news")).font(.system(size: 12)).foregroundStyle(.secondary)
-            } else {
-                LazyVGrid(columns: Self.newsColumns, alignment: .leading, spacing: 16) {
-                    ForEach(model.news, id: \.id) { article in
-                        newsCard(article)
-                    }
+private struct SteamNewsSection: View {
+    @Bindable var model: SteamModel
+    let columns: [GridItem]
+    @Environment(\.hidesDetailSectionTitle) private var hidesTitle
+
+    var body: some View {
+        if hidesTitle {
+            newsContent
+        } else {
+            GamePageSection(title: L10n.string("ui.game.news")) {
+                newsContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var newsContent: some View {
+        if model.isLoadingNews {
+            ProgressView(L10n.string("ui.game.loading_news")).controlSize(.small)
+        } else if let error = model.newsError {
+            Text(L10n.message(error)).font(.system(size: 12)).foregroundStyle(.secondary)
+        } else if model.news.isEmpty {
+            Text(L10n.string("ui.game.no_recent_news")).font(.system(size: 12)).foregroundStyle(.secondary)
+        } else {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                ForEach(model.news, id: \.id) { article in
+                    newsCard(article)
                 }
             }
         }

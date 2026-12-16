@@ -227,6 +227,7 @@ pub fn launch_custom(
                     performance_hud: config.performance_hud,
                     render_percent: config.render_percent.clamp(1, 100),
                     metalfx_spatial: config.metalfx_spatial,
+                    dlss_metalfx: false,
                     metalfx_framegen: config.metalfx_framegen,
                     voice_processing: false,
                     low_latency: false,
@@ -425,6 +426,8 @@ pub fn launch_custom(
                 .status();
         }
     }
+    wine::registry::disable_crash_dialog(&config.prefix);
+    wine::rosetta::cleanup_volume_drive_links(&config.prefix, working_dir);
 
     // Set up log file in <library>/Logs/Custom/<game_stem>.log
     let logs_dir = locations.library.join("Logs/Custom");
@@ -453,6 +456,9 @@ pub fn launch_custom(
     for arg in &config.arguments {
         command.arg(arg);
     }
+    for arg in wine::chromium::extra_arguments(working_dir, &config.executable, &config.arguments) {
+        command.arg(arg);
+    }
 
     // Prepare clean environment matching Obelisk runtime conventions
     command.env_clear();
@@ -479,6 +485,7 @@ pub fn launch_custom(
             "GST_REGISTRY",
             config.prefix.join("obelisk-gstreamer-registry.bin"),
         );
+        command.env("GST_REGISTRY_FORK", "no");
     }
 
     if config.performance_hud {
@@ -510,6 +517,16 @@ pub fn launch_custom(
             command.env("CX_ACTIVE_GRAPHICS_BACKEND", "d3dmetal");
             if !config.ray_tracing {
                 command.env("D3DM_SUPPORT_DXR", "0");
+            } else if config
+                .environment
+                .get("OBELISK_METAL_GUARD")
+                .map(String::as_str)
+                != Some("0")
+            {
+                let guard_dylib = locations.helpers.join("libobelisk_metal_guard.dylib");
+                if guard_dylib.is_file() {
+                    command.env("DYLD_INSERT_LIBRARIES", &guard_dylib);
+                }
             }
         }
         Graphics::Dxmt => {

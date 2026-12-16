@@ -16,6 +16,7 @@ struct XboxGameDetailView: View {
                 .map(GameFormatting.bytes)
         ) {
             GameOperationStatus(installations: installations, game: game.productId)
+        } content: {
             GameAboutSection(summary: game.summary, facts: Self.facts(of: game))
         }
     }

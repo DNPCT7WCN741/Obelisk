@@ -34,7 +34,7 @@ struct BugReportSheet: View {
     private var title: String {
         switch model.subject {
         case .app: L10n.string("ui.report.app_title", AppIdentity.name)
-        case let .game(_, _, name): L10n.string("ui.report.game_title", name)
+        case let .game(_, _, name, _): L10n.string("ui.report.game_title", name)
         }
     }
 
@@ -76,7 +76,7 @@ struct BugReportSheet: View {
 
     private var attachLogsTitle: String {
         switch model.subject {
-        case .game(store: .steam, _, _): "Attach Steam logs"
+        case .game(store: .steam, _, _, _): "Attach Steam logs"
         case .game: "Attach game logs"
         case .app: L10n.string("ui.report.attach_logs")
         }

@@ -12,37 +12,46 @@ struct GameAboutSection: View {
 
     let summary: String
     let facts: [Fact]
+    @Environment(\.hidesDetailSectionTitle) private var hidesTitle
 
     var body: some View {
         if !summary.isEmpty || !facts.isEmpty {
-            GamePageSection(title: L10n.string("ui.game.about")) {
-                VStack(alignment: .leading, spacing: 18) {
-                    if !summary.isEmpty {
-                        Text(summary)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                    if !facts.isEmpty {
-                        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 24, verticalSpacing: 10) {
-                            ForEach(facts) { fact in
-                                GridRow {
-                                    Text(fact.label)
-                                        .foregroundStyle(.secondary)
-                                        .gridColumnAlignment(.leading)
-                                    Text(fact.value)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                        .font(.system(size: 12))
-                    }
+            if hidesTitle {
+                aboutCard
+            } else {
+                GamePageSection(title: L10n.string("ui.game.about")) {
+                    aboutCard
                 }
-                .modifier(GamePageCard())
             }
         }
+    }
+
+    private var aboutCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if !facts.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 24, verticalSpacing: 10) {
+                    ForEach(facts) { fact in
+                        GridRow {
+                            Text(fact.label)
+                                .foregroundStyle(.secondary)
+                                .gridColumnAlignment(.leading)
+                            Text(fact.value)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+            }
+        }
+        .modifier(GamePageCard())
     }
 }

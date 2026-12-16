@@ -166,6 +166,59 @@ pub fn is_linux_executable(executable_path: String) -> bool {
     custom::is_linux_binary(path)
 }
 
+/// Checks whether Microsoft's native Visual C++ Redistributable (`msvcp140.dll`,
+/// not Wine's builtin stub) is installed in the custom game's Wine prefix.
+#[uniffi::export]
+pub fn is_custom_vcpp_installed(prefix: String, engine: LaunchEngine) -> bool {
+    let engine = match engine {
+        LaunchEngine::Rosetta => Engine::Rosetta,
+        LaunchEngine::Linux => Engine::Linux,
+        LaunchEngine::ProtonExperimental => Engine::ProtonExperimental,
+        LaunchEngine::ProtonGe => Engine::ProtonGe,
+    };
+    let effective = game_runtime::wine::vcredist::effective_prefix(std::path::Path::new(&prefix), engine);
+    game_runtime::wine::vcredist::is_native_vcpp_installed(&effective)
+}
+
+/// Downloads Microsoft's official Visual C++ 2015–2022 Redistributable and
+/// installs it silently into the custom game's Wine prefix.
+#[uniffi::export]
+pub async fn install_custom_vcpp(
+    prefix: String,
+    engine: LaunchEngine,
+    runner: Option<String>,
+    locations: ObeliskLocations,
+) -> Result<(), CustomLaunchError> {
+    let locations = Locations::from(&locations);
+    let engine = match engine {
+        LaunchEngine::Rosetta => Engine::Rosetta,
+        LaunchEngine::Linux => Engine::Linux,
+        LaunchEngine::ProtonExperimental => Engine::ProtonExperimental,
+        LaunchEngine::ProtonGe => Engine::ProtonGe,
+    };
+    game_runtime::wine::vcredist::install_for_custom_prefix(
+        std::path::Path::new(&prefix),
+        engine,
+        runner.as_deref().map(std::path::Path::new),
+        &locations,
+    )
+    .await
+    .map_err(|message| CustomLaunchError::Failed { message })
+}
+
+/// Takes a local APFS copy-on-write snapshot of saves inside `prefix` before a
+/// destructive prefix reset or removal, returning the snapshot folder path if
+/// any save files were backed up.
+#[uniffi::export]
+pub fn backup_wine_prefix_saves(locations: ObeliskLocations, prefix: String) -> Option<String> {
+    let locations = Locations::from(&locations);
+    game_runtime::wine::backups::backup_prefix_saves(
+        &locations.library,
+        std::path::Path::new(&prefix),
+    )
+    .map(|path| path.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

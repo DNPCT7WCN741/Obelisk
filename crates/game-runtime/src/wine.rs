@@ -18,8 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod backups;
+pub(crate) mod chromium;
+pub(crate) mod guard;
 pub(crate) mod linux_engine;
-mod rosetta;
+pub(crate) mod registry;
+pub(crate) mod rosetta;
+pub mod vcredist;
 
 /// The user every prefix of CrossOver's Wine names its profile after.
 const USER: &str = "crossover";
@@ -215,6 +220,9 @@ impl Config {
         }
         if self.settings.metalfx_spatial {
             header.push_str(" metalfx_spatial=on");
+        }
+        if self.settings.dlss_metalfx {
+            header.push_str(" dlss_metalfx=on");
         }
         if self.settings.metalfx_framegen {
             header.push_str(" metalfx_framegen=on");
@@ -911,10 +919,8 @@ impl Installation {
     }
 }
 
-/// Forgets the prerequisites `forget` picks among those the Rosetta prefix of
-/// the Windows installation in `install` ran: they run again at the next
-/// launch. Only Rosetta's Wine runs prerequisites, and an installation that
-/// can have no prefix ran none.
+/// Forgets the prerequisites `forget` picks among those any prefix of the
+/// Windows installation in `install` ran: they run again at the next launch.
 pub(crate) fn forget_prerequisites(
     locations: &crate::Locations,
     install: &Path,
@@ -923,7 +929,17 @@ pub(crate) fn forget_prerequisites(
     let Ok(rosetta) = prefix(&locations.wine_prefixes, install) else {
         return Ok(());
     };
-    rosetta::forget_prerequisites(&rosetta, forget)
+    for engine in [
+        Engine::Rosetta,
+        Engine::Linux,
+        Engine::ProtonExperimental,
+        Engine::ProtonGe,
+    ] {
+        if let Ok(prefix) = engine.adapter().prefix(&rosetta) {
+            rosetta::forget_prerequisites(&prefix, &forget)?;
+        }
+    }
+    Ok(())
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation in `install`,
@@ -957,6 +973,7 @@ fn remove_prefixes(
         let prefix = adapter
             .prefix(rosetta)
             .map_err(|_| RemovalFailure::Unsafe(rosetta.to_owned()))?;
+        let _ = backups::backup_prefix_saves(&locations.library, &prefix);
         adapter.remove(locations, &prefix)?;
     }
     crate::launch_settings::remove(&locations.library, install)?;

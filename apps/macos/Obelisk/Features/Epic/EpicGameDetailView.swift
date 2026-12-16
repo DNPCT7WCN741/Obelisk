@@ -16,6 +16,7 @@ struct EpicGameDetailView: View {
                 .map(GameFormatting.bytes)
         ) {
             GameOperationStatus(installations: installations, game: game.libraryID)
+        } content: {
             GameAboutSection(
                 summary: game.description,
                 facts: game.developer.isEmpty ? [] : [.init(label: L10n.string("ui.game.developer"), value: game.developer)]

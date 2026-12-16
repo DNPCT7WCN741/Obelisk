@@ -5105,6 +5105,75 @@ public func FfiConverterTypeCloudSync_lower(_ value: CloudSync) -> RustBuffer {
 }
 
 
+/**
+ * Plain-English crash diagnosis produced from a game's Wine/engine log.
+ */
+public struct CrashDiagnosis: Equatable, Hashable {
+    public var kind: CrashDiagnosisKind
+    public var title: String
+    public var summary: String
+    public var suggestion: String
+    public var detail: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: CrashDiagnosisKind, title: String, summary: String, suggestion: String, detail: String?) {
+        self.kind = kind
+        self.title = title
+        self.summary = summary
+        self.suggestion = suggestion
+        self.detail = detail
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CrashDiagnosis: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCrashDiagnosis: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CrashDiagnosis {
+        return
+            try CrashDiagnosis(
+                kind: FfiConverterTypeCrashDiagnosisKind.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf), 
+                suggestion: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CrashDiagnosis, into buf: inout [UInt8]) {
+        FfiConverterTypeCrashDiagnosisKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+        FfiConverterString.write(value.suggestion, into: &buf)
+        FfiConverterOptionString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCrashDiagnosis_lift(_ buf: RustBuffer) throws -> CrashDiagnosis {
+    return try FfiConverterTypeCrashDiagnosis.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCrashDiagnosis_lower(_ value: CrashDiagnosis) -> RustBuffer {
+    return FfiConverterTypeCrashDiagnosis.lower(value)
+}
+
+
 public struct CustomGameLaunchConfig: Equatable, Hashable {
     public var executable: String
     public var arguments: [String]
@@ -7076,6 +7145,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var compatibility: Bool
     public var renderPercent: UInt32?
     public var metalfxSpatial: Bool
+    public var dlssMetalfx: Bool
     public var metalfxFramegen: Bool
     public var voiceProcessing: Bool
     public var lowLatency: Bool
@@ -7094,7 +7164,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, metalfxFramegen: Bool = false, voiceProcessing: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, dlssMetalfx: Bool = false, metalfxFramegen: Bool = false, voiceProcessing: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil, vrMode: LaunchVrMode? = nil) {
@@ -7105,6 +7175,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.compatibility = compatibility
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
+        self.dlssMetalfx = dlssMetalfx
         self.metalfxFramegen = metalfxFramegen
         self.voiceProcessing = voiceProcessing
         self.lowLatency = lowLatency
@@ -7139,6 +7210,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 compatibility: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
+                dlssMetalfx: FfiConverterBool.read(from: &buf), 
                 metalfxFramegen: FfiConverterBool.read(from: &buf), 
                 voiceProcessing: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -7159,6 +7231,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
+        FfiConverterBool.write(value.dlssMetalfx, into: &buf)
         FfiConverterBool.write(value.metalfxFramegen, into: &buf)
         FfiConverterBool.write(value.voiceProcessing, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -7402,6 +7475,10 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var metalfxSpatial: Bool
     /**
+     * Translates NVIDIA DLSS requests to MetalFX on Rosetta D3DMetal.
+     */
+    public var dlssMetalfx: Bool
+    /**
      * MetalFX Frame Generation inserts interpolated frames on macOS 26+.
      */
     public var metalfxFramegen: Bool
@@ -7469,6 +7546,9 @@ public struct LaunchSettings: Equatable, Hashable {
          * MetalFX Spatial upscales the game's picture on its way to the screen.
          */metalfxSpatial: Bool = false, 
         /**
+         * Translates NVIDIA DLSS requests to MetalFX on Rosetta D3DMetal.
+         */dlssMetalfx: Bool = false, 
+        /**
          * MetalFX Frame Generation inserts interpolated frames on macOS 26+.
          */metalfxFramegen: Bool = false, 
         /**
@@ -7512,6 +7592,7 @@ public struct LaunchSettings: Equatable, Hashable {
         self.compatibility = compatibility
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
+        self.dlssMetalfx = dlssMetalfx
         self.metalfxFramegen = metalfxFramegen
         self.voiceProcessing = voiceProcessing
         self.lowLatency = lowLatency
@@ -7548,6 +7629,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 compatibility: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
+                dlssMetalfx: FfiConverterBool.read(from: &buf), 
                 metalfxFramegen: FfiConverterBool.read(from: &buf), 
                 voiceProcessing: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -7570,6 +7652,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
+        FfiConverterBool.write(value.dlssMetalfx, into: &buf)
         FfiConverterBool.write(value.metalfxFramegen, into: &buf)
         FfiConverterBool.write(value.voiceProcessing, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -11226,6 +11309,117 @@ public func FfiConverterTypeCloudSyncKind_lower(_ value: CloudSyncKind) -> RustB
 
 
 
+/**
+ * High-confidence crash category detected from a game's log.
+ */
+
+public enum CrashDiagnosisKind: Equatable, Hashable {
+    
+    case missingDll
+    case illegalInstructionAvx
+    case gpuDeviceLost
+    case outOfMemory
+    case d3d12InitFailed
+    case crossProcessSwapchain
+    case wineLockTimeout
+    case runawayProcessGuard
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CrashDiagnosisKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCrashDiagnosisKind: FfiConverterRustBuffer {
+    typealias SwiftType = CrashDiagnosisKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CrashDiagnosisKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .missingDll
+        
+        case 2: return .illegalInstructionAvx
+        
+        case 3: return .gpuDeviceLost
+        
+        case 4: return .outOfMemory
+        
+        case 5: return .d3d12InitFailed
+        
+        case 6: return .crossProcessSwapchain
+        
+        case 7: return .wineLockTimeout
+        
+        case 8: return .runawayProcessGuard
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CrashDiagnosisKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .missingDll:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .illegalInstructionAvx:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .gpuDeviceLost:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .outOfMemory:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .d3d12InitFailed:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .crossProcessSwapchain:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .wineLockTimeout:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .runawayProcessGuard:
+            writeInt(&buf, Int32(8))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCrashDiagnosisKind_lift(_ buf: RustBuffer) throws -> CrashDiagnosisKind {
+    return try FfiConverterTypeCrashDiagnosisKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCrashDiagnosisKind_lower(_ value: CrashDiagnosisKind) -> RustBuffer {
+    return FfiConverterTypeCrashDiagnosisKind.lower(value)
+}
+
+
+
 public 
 enum CustomLaunchError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -12703,6 +12897,7 @@ public func FfiConverterTypeLaunchGraphics_lower(_ value: LaunchGraphics) -> Rus
 public enum LaunchGraphicsOption: Equatable, Hashable {
     
     case rayTracing
+    case dlssMetalFx
     case metalFxSpatial
     case lowLatency
     case frameCap
@@ -12729,11 +12924,13 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case 1: return .rayTracing
         
-        case 2: return .metalFxSpatial
+        case 2: return .dlssMetalFx
         
-        case 3: return .lowLatency
+        case 3: return .metalFxSpatial
         
-        case 4: return .frameCap
+        case 4: return .lowLatency
+        
+        case 5: return .frameCap
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -12747,16 +12944,20 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case .metalFxSpatial:
+        case .dlssMetalFx:
             writeInt(&buf, Int32(2))
         
         
-        case .lowLatency:
+        case .metalFxSpatial:
             writeInt(&buf, Int32(3))
         
         
-        case .frameCap:
+        case .lowLatency:
             writeInt(&buf, Int32(4))
+        
+        
+        case .frameCap:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -15034,6 +15235,30 @@ fileprivate struct FfiConverterOptionTypeCloudSync: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCrashDiagnosis: FfiConverterRustBuffer {
+    typealias SwiftType = CrashDiagnosis?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCrashDiagnosis.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCrashDiagnosis.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDownloadItem: FfiConverterRustBuffer {
     typealias SwiftType = DownloadItem?
 
@@ -16729,6 +16954,20 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+/**
+ * Takes a local APFS copy-on-write snapshot of saves inside `prefix` before a
+ * destructive prefix reset or removal, returning the snapshot folder path if
+ * any save files were backed up.
+ */
+public func backupWinePrefixSaves(locations: ObeliskLocations, prefix: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_backup_wine_prefix_saves(
+        FfiConverterTypeObeliskLocations_lower(locations),
+        FfiConverterString.lower(prefix),uniffiCallStatus
+    )
+})
+}
 public func downloadDefaultWineEngine(locations: ObeliskLocations)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
@@ -16753,11 +16992,42 @@ public func forceQuitCustomExecutable(pid: UInt32, prefix: String, runner: Strin
     )
 }
 }
+/**
+ * Downloads Microsoft's official Visual C++ 2015–2022 Redistributable and
+ * installs it silently into the custom game's Wine prefix.
+ */
+public func installCustomVcpp(prefix: String, engine: LaunchEngine, runner: String?, locations: ObeliskLocations)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_func_install_custom_vcpp(FfiConverterString.lower(prefix),FfiConverterTypeLaunchEngine_lower(engine),FfiConverterOptionString.lower(runner),FfiConverterTypeObeliskLocations_lower(locations)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_void,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_void,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCustomLaunchError_lift
+        )
+}
 public func isCustomProcessRunning(pid: UInt32) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_func_is_custom_process_running(
         FfiConverterUInt32.lower(pid),uniffiCallStatus
+    )
+})
+}
+/**
+ * Checks whether Microsoft's native Visual C++ Redistributable (`msvcp140.dll`,
+ * not Wine's builtin stub) is installed in the custom game's Wine prefix.
+ */
+public func isCustomVcppInstalled(prefix: String, engine: LaunchEngine) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_is_custom_vcpp_installed(
+        FfiConverterString.lower(prefix),
+        FfiConverterTypeLaunchEngine_lower(engine),uniffiCallStatus
     )
 })
 }
@@ -16813,6 +17083,18 @@ public func stopCustomExecutable(pid: UInt32, prefix: String, runner: String?, l
 }
 }
 /**
+ * Inspects the game's latest log for high-confidence crash signatures.
+ */
+public func diagnoseGameCrash(locations: ObeliskLocations, subject: DiagnosticsSubject) -> CrashDiagnosis?  {
+    return try!  FfiConverterOptionTypeCrashDiagnosis.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_diagnose_game_crash(
+        FfiConverterTypeObeliskLocations_lower(locations),
+        FfiConverterTypeDiagnosticsSubject_lower(subject),uniffiCallStatus
+    )
+})
+}
+/**
  * The diagnostics a bug report on `subject` attaches, most telling first.
  */
 public func diagnosticFiles(locations: ObeliskLocations, subject: DiagnosticsSubject, now: Date) -> [String]  {
@@ -16822,6 +17104,19 @@ public func diagnosticFiles(locations: ObeliskLocations, subject: DiagnosticsSub
         FfiConverterTypeObeliskLocations_lower(locations),
         FfiConverterTypeDiagnosticsSubject_lower(subject),
         FfiConverterTimestamp.lower(now),uniffiCallStatus
+    )
+})
+}
+/**
+ * Discovers Unity `Player.log` and recent Unreal `Saved/Logs` log files for
+ * a Windows installation so bug reports carry engine-level crash details.
+ */
+public func engineDiagnosticLogs(locations: ObeliskLocations, installPath: String) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_engine_diagnostic_logs(
+        FfiConverterTypeObeliskLocations_lower(locations),
+        FfiConverterString.lower(installPath),uniffiCallStatus
     )
 })
 }
@@ -16921,6 +17216,18 @@ public func gogLoginUrl() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_func_gog_login_url(uniffiCallStatus
+    )
+})
+}
+/**
+ * Returns `true` when the game installation at `install_path` ships NVIDIA
+ * Streamline (`sl.interposer.dll`), which rejects non-NVIDIA DLSS shims.
+ */
+public func hasNvidiaStreamline(installPath: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_has_nvidia_streamline(
+        FfiConverterString.lower(installPath),uniffiCallStatus
     )
 })
 }
@@ -17167,13 +17474,22 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_func_backup_wine_prefix_saves() != 33095) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_func_download_default_wine_engine() != 14503) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_force_quit_custom_executable() != 8284) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_func_install_custom_vcpp() != 18295) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_func_is_custom_process_running() != 51884) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_func_is_custom_vcpp_installed() != 34021) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_is_default_wine_installed() != 60496) {
@@ -17194,7 +17510,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_func_stop_custom_executable() != 51353) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_func_diagnose_game_crash() != 55897) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_func_diagnostic_files() != 60320) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_func_engine_diagnostic_logs() != 47620) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_without_metal_hud_frames() != 20665) {
@@ -17222,6 +17544,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_gog_login_url() != 21271) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_func_has_nvidia_streamline() != 22589) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_set_display_refresh_rate() != 4347) {

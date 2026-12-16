@@ -72607,6 +72607,526 @@
           }
         }
       }
+    },
+    "ui.launch_settings.dlss_metalfx" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS to MetalFX"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS zu MetalFX"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS a MetalFX"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS vers MetalFX"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS su MetalFX"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS から MetalFX"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS para MetalFX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS 转 MetalFX"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dlss_metalfx_detail" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Translates NVIDIA DLSS requests into MetalFX with RTX adapter spoofing on D3DMetal. Auto-reverts if the game crashes within 3 minutes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übersetzt NVIDIA-DLSS-Anfragen auf D3DMetal mit RTX-Adapter-Spoofing in MetalFX. Wird automatisch zurückgesetzt, wenn das Spiel innerhalb von 3 Minuten abstürzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce las solicitudes de NVIDIA DLSS a MetalFX con emulación de adaptador RTX en D3DMetal. Se desactiva automáticamente si el juego se cierra inesperadamente en 3 minutos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduit les requêtes NVIDIA DLSS vers MetalFX avec émulation d'adaptateur RTX sur D3DMetal. Se désactive automatiquement si le jeu plante dans les 3 minutes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduce le richieste NVIDIA DLSS in MetalFX con spoofing di scheda RTX su D3DMetal. Si disattiva automaticamente se il gioco si arresta entro 3 minuti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "D3DMetal 上で RTX アダプター偽装を使用して NVIDIA DLSS を MetalFX に変換します。3分以内にクラッシュした場合は自動的にオフに戻ります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traduz solicitações NVIDIA DLSS para MetalFX com emulação de adaptador RTX no D3DMetal. Reverte automaticamente se o jogo travar em até 3 minutos."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 D3DMetal 上通过 RTX 显卡伪装将 NVIDIA DLSS 转换为 MetalFX。如果游戏在 3 分钟内崩溃，将自动关闭。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dlss_streamline_warning" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This game ships NVIDIA Streamline (sl.interposer.dll), which verifies NVIDIA signatures and usually rejects DLSS shims. Use in-game FSR or XeSS if DLSS doesn't appear or crashes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Spiel enthält NVIDIA Streamline (sl.interposer.dll), das NVIDIA-Signaturen prüft und DLSS-Shims meist ablehnt. Nutze FSR oder XeSS im Spiel, falls DLSS nicht erscheint oder abstürzt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este juego incluye NVIDIA Streamline (sl.interposer.dll), que verifica firmas de NVIDIA y suele rechazar los shims de DLSS. Usa FSR o XeSS en el juego si DLSS no aparece o falla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce jeu inclut NVIDIA Streamline (sl.interposer.dll), qui vérifie les signatures NVIDIA et rejette généralement les shims DLSS. Utilisez FSR ou XeSS dans le jeu si DLSS n'apparaît pas ou plante."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo gioco include NVIDIA Streamline (sl.interposer.dll), che verifica le firme NVIDIA e di solito rifiuta gli shim DLSS. Usa FSR o XeSS nel gioco se DLSS non appare o si arresta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このゲームには NVIDIA Streamline (sl.interposer.dll) が含まれており、署名検証により DLSS シムが拒否される場合があります。DLSS が表示されない、またはクラッシュする場合はゲーム内の FSR や XeSS を使用してください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este jogo inclui NVIDIA Streamline (sl.interposer.dll), que verifica assinaturas NVIDIA e geralmente rejeita shims DLSS. Use FSR ou XeSS no jogo se o DLSS não aparecer ou travar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此游戏包含 NVIDIA Streamline (sl.interposer.dll)，它会校验 NVIDIA 签名并通常会拒绝 DLSS 转换层。如果 DLSS 未显示或崩溃，请在游戏内改用 FSR 或 XeSS。"
+          }
+        }
+      }
+    },
+    "ui.launch.dlss_reverted.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS to MetalFX automatically disabled"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS zu MetalFX automatisch deaktiviert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS a MetalFX desactivado automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS vers MetalFX désactivé automatiquement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS su MetalFX disattivato automaticamente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS から MetalFX を自動的にオフにしました"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DLSS para MetalFX desativado automaticamente"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已自动关闭 DLSS 转 MetalFX"
+          }
+        }
+      }
+    },
+    "ui.launch.dlss_reverted.message" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This game exited unexpectedly shortly after launch, so Obelisk turned off DLSS to MetalFX for the next launch."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Spiel wurde kurz nach dem Start unerwartet beendet, daher hat Obelisk DLSS zu MetalFX für den nächsten Start deaktiviert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El juego se cerró inesperadamente poco después de iniciarse, por lo que Obelisk desactivó DLSS a MetalFX para el próximo inicio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jeu s'est fermé de manière inattendue peu après son lancement ; Obelisk a donc désactivé DLSS vers MetalFX pour le prochain lancement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il gioco si è chiuso in modo imprevisto poco dopo l'avvio, quindi Obelisk ha disattivato DLSS su MetalFX per il prossimo avvio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起動直後にゲームが予期せず終了したため、次回の起動に向けて DLSS から MetalFX をオフにしました。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O jogo foi encerrado inesperadamente logo após iniciar, então o Obelisk desativou DLSS para MetalFX para a próxima execução."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏在启动后不久意外退出，Obelisk 已为下次启动自动关闭 DLSS 转 MetalFX。"
+          }
+        }
+      }
+    },
+    "ui.custom.vcpp_title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ ランタイム"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ Runtime"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual C++ 运行库"
+          }
+        }
+      }
+    },
+    "ui.custom.vcpp_installed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Visual C++ Redistributable is installed in this prefix."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Visual C++ Redistributable ist in diesem Prefix installiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Visual C++ Redistributable está instalado en este prefijo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Visual C++ Redistributable est installé dans ce préfixe."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microsoft Visual C++ Redistributable è installato in questo prefisso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプレフィックスには Microsoft Visual C++ 再頒布可能パッケージがインストールされています。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Microsoft Visual C++ Redistributable está instalado neste prefixo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Wine 前缀已安装 Microsoft Visual C++ 运行库。"
+          }
+        }
+      }
+    },
+    "ui.custom.vcpp_missing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Using Wine's built-in stubs. Install Microsoft's Visual C++ 2015–2022 Redistributable if the game crashes on startup or reports missing msvcp140 / vcruntime140 DLLs."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwendet integrierte Wine-Stubs. Installiere Microsoft Visual C++ 2015–2022 Redistributable, wenn das Spiel beim Start abstürzt oder fehlende msvcp140-/vcruntime140-DLLs meldet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usando stubs integrados de Wine. Instala Microsoft Visual C++ 2015–2022 Redistributable si el juego falla al iniciar o reporta DLLs msvcp140 / vcruntime140 faltantes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilise les stubs intégrés de Wine. Installez Microsoft Visual C++ 2015–2022 Redistributable si le jeu plante au démarrage ou signale des DLL msvcp140 / vcruntime140 manquantes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa gli stub integrati di Wine. Installa Microsoft Visual C++ 2015–2022 Redistributable se il gioco si arresta all'avvio o segnala DLL msvcp140 / vcruntime140 mancanti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wine 組み込みのスタブを使用しています。起動時にクラッシュしたり msvcp140 / vcruntime140 DLL 不足を報告する場合は Microsoft Visual C++ 2015–2022 再頒布可能パッケージをインストールしてください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usando stubs internos do Wine. Instale o Microsoft Visual C++ 2015–2022 Redistributable se o jogo travar ao iniciar ou relatar DLLs msvcp140 / vcruntime140 ausentes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前使用 Wine 内置存根。如果游戏启动崩溃或提示缺少 msvcp140 / vcruntime140 DLL，请安装 Microsoft Visual C++ 2015–2022 运行库。"
+          }
+        }
+      }
+    },
+    "ui.custom.vcpp_install_button" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install VC++"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VC++ installieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar VC++"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer VC++"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installa VC++"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "VC++ をインストール"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar VC++"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 VC++"
+          }
+        }
+      }
+    },
+    "ui.custom.vcpp_installing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird installiert…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installazione…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール中…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalando…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装…"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

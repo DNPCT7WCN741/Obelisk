@@ -57,6 +57,89 @@ pub fn without_metal_hud_frames(text: String) -> String {
     game_runtime::metal_hud::without_frame_lines(&text)
 }
 
+/// Discovers Unity `Player.log` and recent Unreal `Saved/Logs` log files for
+/// a Windows installation so bug reports carry engine-level crash details.
+#[uniffi::export]
+pub fn engine_diagnostic_logs(locations: ObeliskLocations, install_path: String) -> Vec<String> {
+    diagnostics::engine_logs::discover(Path::new(&install_path), Path::new(&locations.wine_prefixes))
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// High-confidence crash category detected from a game's log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CrashDiagnosisKind {
+    MissingDll,
+    IllegalInstructionAvx,
+    GpuDeviceLost,
+    OutOfMemory,
+    D3d12InitFailed,
+    CrossProcessSwapchain,
+    WineLockTimeout,
+    RunawayProcessGuard,
+}
+
+/// Plain-English crash diagnosis produced from a game's Wine/engine log.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CrashDiagnosis {
+    pub kind: CrashDiagnosisKind,
+    pub title: String,
+    pub summary: String,
+    pub suggestion: String,
+    pub detail: Option<String>,
+}
+
+/// Inspects the game's latest log for high-confidence crash signatures.
+#[uniffi::export]
+pub fn diagnose_game_crash(
+    locations: ObeliskLocations,
+    subject: DiagnosticsSubject,
+) -> Option<CrashDiagnosis> {
+    let game = match &subject {
+        DiagnosticsSubject::App => return None,
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Steam,
+            id,
+        } => Game::Steam(id.parse().ok()?),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Epic,
+            id,
+        } => Game::Epic(id),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Gog,
+            id,
+        } => Game::Gog(id),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Xbox,
+            id,
+        } => Game::Xbox(id),
+    };
+    let diag = diagnostics::analyze::analyze_game_log(Path::new(&locations.home), game)?;
+    Some(CrashDiagnosis {
+        kind: match diag.kind {
+            diagnostics::analyze::CrashKind::MissingDll => CrashDiagnosisKind::MissingDll,
+            diagnostics::analyze::CrashKind::IllegalInstructionAvx => {
+                CrashDiagnosisKind::IllegalInstructionAvx
+            }
+            diagnostics::analyze::CrashKind::GpuDeviceLost => CrashDiagnosisKind::GpuDeviceLost,
+            diagnostics::analyze::CrashKind::OutOfMemory => CrashDiagnosisKind::OutOfMemory,
+            diagnostics::analyze::CrashKind::D3d12InitFailed => CrashDiagnosisKind::D3d12InitFailed,
+            diagnostics::analyze::CrashKind::CrossProcessSwapchain => {
+                CrashDiagnosisKind::CrossProcessSwapchain
+            }
+            diagnostics::analyze::CrashKind::WineLockTimeout => CrashDiagnosisKind::WineLockTimeout,
+            diagnostics::analyze::CrashKind::RunawayProcessGuard => {
+                CrashDiagnosisKind::RunawayProcessGuard
+            }
+        },
+        title: diag.title,
+        summary: diag.summary,
+        suggestion: diag.suggestion,
+        detail: diag.detail,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

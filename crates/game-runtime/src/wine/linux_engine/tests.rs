@@ -1196,3 +1196,102 @@ fn vr_headless_passes_headless_flag_only_in_vr_mode() {
             .unwrap();
     assert!(options(&visible_target, "--headless").is_empty());
 }
+
+#[test]
+fn ready_runs_storefront_prerequisites_in_the_linux_engine_and_records_successes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    let openal = install.join("_CommonRedist/OpenAL/2.0.7.0/oalinst.exe");
+    let vc_cmd = install.join("_CommonRedist/vcredist/2022/Microsoft Visual C++ 2022 x64.cmd");
+    let vc_exe = install.join("_CommonRedist/vcredist/2022/VC_redist.x64.exe");
+    let failing = install.join("_CommonRedist/fail/fail.exe");
+    for file in [&openal, &vc_cmd, &vc_exe, &failing] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+
+    let config = linux_config(&root);
+    fs::create_dir_all(config.runtime.join("engine")).unwrap();
+    fs::create_dir_all(config.runtime.join("windows")).unwrap();
+    fs::create_dir_all(config.runtime.join("wine/lib/wine/x86_64-windows")).unwrap();
+    for dll in DIRECT3D {
+        fs::write(config.runtime.join("windows").join(dll), "neptune").unwrap();
+    }
+    fs::write(
+        config
+            .runtime
+            .join("wine/lib/wine/x86_64-windows")
+            .join(NEPTUNE),
+        "nptunix",
+    )
+    .unwrap();
+    // Pretend prefix is already initialized so ready() skips wineboot and runs prerequisites.
+    fs::create_dir_all(config.prefix.join("drive_c/windows/system32")).unwrap();
+    fs::write(config.prefix.join("system.reg"), "").unwrap();
+
+    let calls = root.join("prereq-calls.log");
+    let wrapper = config.runtime.join("engine/run-with-timeout.sh");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nprintf 'BIND=%s\\n' \"$FEXDARWIN_BIND\" >> \"{0}\"\nprintf 'ARGS=%s\\n' \"$*\" >> \"{0}\"\ncase \"$*\" in\n  *fail.exe*) exit 1 ;;\n  *VC_redist.x64.exe*) exit 102 ;;\n  *) exit 0 ;;\nesac\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(config.runtime.join("engine/fexdarwin-run"), "").unwrap();
+
+    let host_win_install = wine::windows_path(&install);
+    struct WithPrereqs(Vec<wine::Prerequisite>);
+    impl wine::Storefront for WithPrereqs {
+        fn prerequisites(&self) -> Result<Vec<wine::Prerequisite>, Error> {
+            Ok(self.0.clone())
+        }
+    }
+    let storefront = WithPrereqs(vec![
+        wine::Prerequisite {
+            id: "openal".into(),
+            programs: vec![(openal.clone(), "/s".into())],
+        },
+        wine::Prerequisite {
+            id: "vcredist".into(),
+            programs: vec![
+                (vc_cmd.clone(), format!("/dir {host_win_install}\\data")),
+                (vc_exe.clone(), "/q /norestart".into()),
+            ],
+        },
+        wine::Prerequisite {
+            id: "failing".into(),
+            programs: vec![(failing.clone(), String::new())],
+        },
+    ]);
+
+    let locations = crate::wine::tests::locations(&root);
+    let executable = install.join("grid.exe");
+    fs::write(&executable, pe()).unwrap();
+    let launched = launch_target(&executable, &[]);
+
+    wine::prepare(&config, &locations, &install, &launched, &storefront).unwrap();
+
+    let logged = fs::read_to_string(&calls).unwrap();
+    assert!(logged.contains("/opt/game/_CommonRedist/OpenAL/2.0.7.0/oalinst.exe /s"), "{logged}");
+    assert!(logged.contains("cmd /c Z:\\opt\\game\\_CommonRedist\\vcredist\\2022\\Microsoft Visual C++ 2022 x64.cmd /dir Z:\\opt\\game\\data"), "{logged}");
+    assert!(logged.contains("CX_HIDE_BUILTIN_VERSION_RESOURCES=1"), "{logged}");
+    assert!(logged.contains("/opt/game/_CommonRedist/vcredist/2022/VC_redist.x64.exe /q /norestart"), "{logged}");
+    assert!(logged.contains(&format!("/opt/game={}", install.canonicalize().unwrap().display())), "{logged}");
+    assert_eq!(
+        fs::read_to_string(config.prefix.join(crate::wine::rosetta::PREREQUISITES)).unwrap(),
+        "openal\nvcredist"
+    );
+
+    // Second launch skips completed prerequisites and only retries the failed one.
+    fs::write(&calls, "").unwrap();
+    wine::prepare(&config, &locations, &install, &launched, &storefront).unwrap();
+    let second = fs::read_to_string(&calls).unwrap();
+    assert!(!second.contains("oalinst.exe"), "{second}");
+    assert!(!second.contains("VC_redist.x64.exe"), "{second}");
+    assert!(second.contains("fail.exe"), "{second}");
+}

@@ -29,7 +29,7 @@ final class LaunchSettingsModel: Identifiable {
     }
 
     func appear() async {
-        isLoading = true
+        if settings == nil { isLoading = true }
         do {
             settings = try await load()
             if !isKeeping, let settings { chosen = settings.choices }
@@ -159,26 +159,21 @@ final class LaunchSettingsModel: Identifiable {
     }
 }
 
-/// The sheet behind a Windows game's Launch Settings: the arguments added to
-/// its command line, its engine, then the CPU translator that engine has,
-/// then the graphics backend and its options, each as the chosen engine
-/// allows, the render resolution where the engine offers one, and Metal's
-/// Performance HUD, every one said in a sentence.
+/// The sheet behind a Windows game's Launch Settings.
 struct LaunchSettingsSheet: View {
     @Bindable var model: LaunchSettingsModel
     let gameName: String
     var offersProtonExperimental: Bool = LaunchSettingsSheet.liveOffersProtonExperimental
     var offersProtonGe: Bool = LaunchSettingsSheet.liveOffersProtonGe
-    @FocusState private var editsArguments: Bool
     @Environment(\.dismiss) private var dismiss
 
-    private static var liveOffersProtonExperimental: Bool {
+    static var liveOffersProtonExperimental: Bool {
         guard !AppIdentity.isTestHost else { return true }
         let status = protonExperimentalStatus(locations: .live)
         return status.enabled || status.installed
     }
 
-    private static var liveOffersProtonGe: Bool {
+    static var liveOffersProtonGe: Bool {
         guard !AppIdentity.isTestHost else { return true }
         let status = protonGeStatus(locations: .live)
         return status.enabled || status.installed
@@ -192,104 +187,200 @@ struct LaunchSettingsSheet: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 24)
                 .padding(.bottom, 18)
-            content
+            LaunchSettingsFormView(
+                model: model,
+                offersProtonExperimental: offersProtonExperimental,
+                offersProtonGe: offersProtonGe,
+                presentation: .sheet
+            )
         }
         .frame(width: 560, height: 680)
         .tint(ObeliskStyle.accent)
-        .task { await model.appear() }
-        .onChange(of: editsArguments) { _, editing in
-            if !editing { model.keepArguments() }
-        }
-        .onDisappear { model.keepArguments() }
         .accessibilityIdentifier("launch-settings-sheet")
+    }
+
+    static func name(of engine: LaunchEngine) -> String { LaunchSettingsFormView.name(of: engine) }
+    static func detail(of engine: LaunchEngine) -> String { LaunchSettingsFormView.detail(of: engine) }
+    static func name(of translator: LaunchTranslator) -> String { LaunchSettingsFormView.name(of: translator) }
+    static func name(of graphics: LaunchGraphics) -> String { LaunchSettingsFormView.name(of: graphics) }
+    static func detail(of graphics: LaunchGraphics) -> String { LaunchSettingsFormView.detail(of: graphics) }
+    static func name(of vrMode: LaunchVrMode) -> String { LaunchSettingsFormView.name(of: vrMode) }
+    static func detail(of vrMode: LaunchVrMode) -> String { LaunchSettingsFormView.detail(of: vrMode) }
+    static func name(of renderer: GraphicsRenderer) -> String { LaunchSettingsFormView.name(of: renderer) }
+    static func detail(of renderer: GraphicsRenderer) -> String { LaunchSettingsFormView.detail(of: renderer) }
+}
+
+/// Inline Launch Settings displayed directly on a Windows game's detail page.
+struct LaunchSettingsInlineView: View {
+    @Bindable var model: LaunchSettingsModel
+    var installDirectory: String? = nil
+    var offersProtonExperimental: Bool = LaunchSettingsSheet.liveOffersProtonExperimental
+    var offersProtonGe: Bool = LaunchSettingsSheet.liveOffersProtonGe
+
+    var body: some View {
+        LaunchSettingsFormView(
+            model: model,
+            installDirectory: installDirectory,
+            offersProtonExperimental: offersProtonExperimental,
+            offersProtonGe: offersProtonGe,
+            presentation: .inline
+        )
+        .frame(maxWidth: 900, alignment: .leading)
+        .tint(ObeliskStyle.accent)
+        .accessibilityIdentifier("launch-settings-inline")
+    }
+}
+
+/// Shared launch settings form rendered either inside a modal sheet (with its
+/// own scroll view and pinned footer) or inline on a game's detail page.
+private struct LaunchSettingsFormView: View {
+    enum Presentation {
+        case sheet
+        case inline
+    }
+
+    @Bindable var model: LaunchSettingsModel
+    var installDirectory: String? = nil
+    let offersProtonExperimental: Bool
+    let offersProtonGe: Bool
+    let presentation: Presentation
+    @FocusState private var editsArguments: Bool
+    @State private var hasStreamline = false
+
+    var body: some View {
+        content
+            .task(id: ObjectIdentifier(model)) { await model.appear() }
+            .task(id: installDirectory ?? "") {
+                guard let dir = installDirectory, !dir.isEmpty else {
+                    hasStreamline = false
+                    return
+                }
+                let detected = await Task.detached(priority: .utility) {
+                    hasNvidiaStreamline(installPath: dir)
+                }.value
+                if !Task.isCancelled {
+                    hasStreamline = detected
+                }
+            }
+            .onChange(of: editsArguments) { _, editing in
+                if !editing { model.keepArguments() }
+            }
+            .onDisappear { model.keepArguments() }
     }
 
     @ViewBuilder
     private var content: some View {
         if model.isLoading {
-            ProgressView(L10n.string("ui.launch_settings.loading"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if presentation == .sheet {
+                ProgressView(L10n.string("ui.launch_settings.loading"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView(L10n.string("ui.launch_settings.loading"))
+                    .controlSize(.small)
+                    .padding(.vertical, 24)
+            }
         } else if let settings = model.settings {
             form(settings)
         } else if let error = model.error {
-            SheetFailure(message: error)
+            if presentation == .sheet {
+                SheetFailure(message: error)
+            } else {
+                SheetNotice(kind: .warning, text: error)
+            }
         }
     }
 
+    @ViewBuilder
     private func form(_ settings: LaunchSettings) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ObeliskCard { argumentsRow }
+        let cards = VStack(alignment: .leading, spacing: 22) {
+            ObeliskCard { argumentsRow }
+            ObeliskCard {
+                engineRow(settings)
+                if model.engineOffer?.gameMode == true {
+                    ObeliskCardDivider()
+                    gameModeRow(settings)
+                }
+            }
+            ObeliskCard { scrollPercentRow(settings) }
+            SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
+                ObeliskCard { translatorRow }
+            }
+            SheetSection(title: L10n.string("ui.launch_settings.graphics")) {
+                ObeliskCard {
+                    graphicsRow(settings)
+                    if model.graphicsOffer?.options.contains(.rayTracing) == true {
+                        ObeliskCardDivider()
+                        rayTracingRow(settings)
+                    }
+                    if model.graphicsOffer?.options.contains(.dlssMetalFx) == true {
+                        ObeliskCardDivider()
+                        dlssMetalFxRow(settings)
+                    }
+                    if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
+                        ObeliskCardDivider()
+                        metalfxSpatialRow(settings)
+                    }
+                    if model.graphicsOffer?.options.contains(.lowLatency) == true {
+                        ObeliskCardDivider()
+                        lowLatencyRow(settings)
+                    }
+                    if let lowest = model.engineOffer?.lowestRenderPercent {
+                        ObeliskCardDivider()
+                        renderPercentRow(settings, lowest: lowest)
+                    }
+                    if model.engineOffer?.metalfx == true {
+                        ObeliskCardDivider()
+                        metalfxSpatialRow(settings)
+                        if #available(macOS 26.0, *) {
+                            ObeliskCardDivider()
+                            metalfxFrameGenRow(settings)
+                        }
+                    }
+                    if model.engineOffer?.emulateModes == true {
+                        ObeliskCardDivider()
+                        emulateModesRow(settings)
+                    }
+                    if model.graphicsOffer?.options.contains(.frameCap) == true {
+                        ObeliskCardDivider()
+                        frameCapRow(settings)
+                    }
+                    ObeliskCardDivider()
+                    performanceHudRow(settings)
+                }
+            }
+            if model.engineOffer?.voiceProcessing == true {
+                SheetSection(title: L10n.string("ui.launch_settings.audio")) {
                     ObeliskCard {
-                        engineRow(settings)
-                        if model.engineOffer?.gameMode == true {
-                            ObeliskCardDivider()
-                            gameModeRow(settings)
-                        }
-                    }
-                    ObeliskCard { scrollPercentRow(settings) }
-                    SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
-                        ObeliskCard { translatorRow }
-                    }
-                    SheetSection(title: L10n.string("ui.launch_settings.graphics")) {
-                        ObeliskCard {
-                            graphicsRow(settings)
-                            if model.graphicsOffer?.options.contains(.rayTracing) == true {
-                                ObeliskCardDivider()
-                                rayTracingRow(settings)
-                            }
-                            if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
-                                ObeliskCardDivider()
-                                metalfxSpatialRow(settings)
-                            }
-                            if model.graphicsOffer?.options.contains(.lowLatency) == true {
-                                ObeliskCardDivider()
-                                lowLatencyRow(settings)
-                            }
-                            if let lowest = model.engineOffer?.lowestRenderPercent {
-                                ObeliskCardDivider()
-                                renderPercentRow(settings, lowest: lowest)
-                            }
-                            if model.engineOffer?.metalfx == true {
-                                ObeliskCardDivider()
-                                metalfxSpatialRow(settings)
-                                if #available(macOS 26.0, *) {
-                                    ObeliskCardDivider()
-                                    metalfxFrameGenRow(settings)
-                                }
-                            }
-                            if model.engineOffer?.emulateModes == true {
-                                ObeliskCardDivider()
-                                emulateModesRow(settings)
-                            }
-                            if model.graphicsOffer?.options.contains(.frameCap) == true {
-                                ObeliskCardDivider()
-                                frameCapRow(settings)
-                            }
-                            ObeliskCardDivider()
-                            performanceHudRow(settings)
-                        }
-                    }
-                    if model.engineOffer?.voiceProcessing == true {
-                        SheetSection(title: L10n.string("ui.launch_settings.audio")) {
-                            ObeliskCard {
-                                voiceProcessingRow(settings)
-                            }
-                        }
-                    }
-                    SheetSection(title: L10n.string("ui.launch_settings.vr")) {
-                        ObeliskCard {
-                            vrModeRow(settings)
-                        }
+                        voiceProcessingRow(settings)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 22)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            Divider()
-            footer
+            SheetSection(title: L10n.string("ui.launch_settings.vr")) {
+                ObeliskCard {
+                    vrModeRow(settings)
+                }
+            }
+        }
+
+        if presentation == .sheet {
+            VStack(spacing: 0) {
+                ScrollView {
+                    cards
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 22)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                Divider()
+                footer
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 22) {
+                cards
+                footer
+                    .padding(.top, 2)
+            }
         }
     }
 
@@ -431,6 +522,30 @@ struct LaunchSettingsSheet: View {
                   identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
     }
 
+    private func dlssMetalFxRow(_ settings: LaunchSettings) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            toggleRow(title: L10n.string("ui.launch_settings.dlss_metalfx"),
+                      detail: L10n.string("ui.launch_settings.dlss_metalfx_detail"),
+                      symbol: "wand.and.stars", colors: TileColors.green,
+                      identifier: "launch-settings-dlss-metalfx",
+                      isOn: settings.dlssMetalfx) { $0.dlssMetalfx = $1 }
+            if hasStreamline {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 1)
+                    Text(L10n.string("ui.launch_settings.dlss_streamline_warning"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
     private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {
         toggleRow(title: L10n.string("ui.launch_settings.metalfx_spatial"),
                   detail: L10n.string("ui.launch_settings.metalfx_spatial_detail"),
@@ -568,8 +683,6 @@ struct LaunchSettingsSheet: View {
                     .disabled(!model.isCustomized)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
     }
 
     private func marked(_ name: String, isDefault: Bool) -> String {

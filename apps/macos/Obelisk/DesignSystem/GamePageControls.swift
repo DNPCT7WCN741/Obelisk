@@ -144,6 +144,72 @@ struct GameBuildSwitch: View {
     }
 }
 
+/// Switches a game's lower section between Launch Settings (default for
+/// installed Windows builds) and the storefront's News / About view.
+enum GameDetailTab: Hashable {
+    case launchSettings
+    case storefront
+}
+
+struct GameDetailSectionSwitch: View {
+    @Binding var selection: GameDetailTab
+    let secondaryTitle: String
+    let secondarySymbol: String
+    @Namespace private var highlight
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(
+                tab: .launchSettings,
+                icon: "slider.horizontal.3",
+                title: L10n.string("ui.launch_settings.title"),
+                identifier: "game-detail-tab-launch-settings"
+            )
+            segment(
+                tab: .storefront,
+                icon: secondarySymbol,
+                title: secondaryTitle,
+                identifier: "game-detail-tab-secondary"
+            )
+        }
+        .padding(3)
+        .frame(height: 38)
+        .modifier(StorefrontControlGlass(interactive: false))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("game-detail-section-switch")
+    }
+
+    private func segment(tab: GameDetailTab, icon: String, title: String, identifier: String) -> some View {
+        let isChosen = selection == tab
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { selection = tab }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(isChosen ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
+                : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 14)
+            .frame(maxHeight: .infinity)
+            .background {
+                if isChosen {
+                    Capsule().fill(Color(nsColor: .labelColor).opacity(0.92))
+                        .matchedGeometryEffect(id: "detail-section-chosen", in: highlight)
+                }
+            }
+            .contentShape(.capsule)
+        }
+        .obeliskButtonStyle(.plain)
+        .pointerCursor()
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 /// Switches a VR-capable Windows game between launching in Desktop mode or VR
 /// mode right beside its Play button, reflecting at a glance whether clicking
 /// Play will launch in Desktop or VR right now.

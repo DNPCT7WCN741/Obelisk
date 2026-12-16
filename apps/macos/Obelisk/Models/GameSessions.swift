@@ -275,7 +275,18 @@ final class GameSessions<Store: GameStorefront> {
         let runtime: RuntimeComponent?
     }
 
+    /// An abnormal exit (non-zero code or fatal signal, not ended by Obelisk)
+    /// observed for a game session, used to surface crash diagnoses and
+    /// auto-revert risky graphics overrides.
+    struct AbnormalExit: Equatable {
+        let sessionId: String
+        let game: Store.GameID
+        let played: GamePlayed
+    }
+
     private(set) var active: Session?
+    /// The most recently observed abnormal exit for any game in this storefront.
+    private(set) var lastAbnormalExit: AbnormalExit?
     /// Changes with `active`'s game, phase and awaited runtime only, not with
     /// how far that runtime downloaded.
     private(set) var activeGame: ActiveGame?
@@ -348,6 +359,15 @@ final class GameSessions<Store: GameStorefront> {
         if let last, let played = last.played, last.id != reportedSession {
             reportedSession = last.id
             reportPlayed?(last.game, played)
+            let failedExit = (played.exitCode ?? 0) != 0 || played.exitSignal != nil
+            if !played.endedByObelisk && failedExit {
+                lastAbnormalExit = AbnormalExit(sessionId: last.id, game: last.game, played: played)
+            } else if lastAbnormalExit?.game == last.game {
+                lastAbnormalExit = nil
+            }
+        }
+        if let active, lastAbnormalExit?.game == active.game {
+            lastAbnormalExit = nil
         }
         // Repeated states do not invalidate unchanged presentation.
         if self.active != active { self.active = active }

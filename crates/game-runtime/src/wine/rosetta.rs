@@ -16,7 +16,7 @@ use std::{
 };
 
 /// The prerequisites a prefix ran, one id per line.
-const PREREQUISITES: &str = "obelisk-prerequisites";
+pub(super) const PREREQUISITES: &str = "obelisk-prerequisites";
 /// The Wine Mono whose .NET registration the prefix holds.
 const MONO: &str = "obelisk-mono";
 /// The runtime's graphics backends whose DLLs the prefix holds placeholders
@@ -40,13 +40,14 @@ const LOADER_LOG_BYTES: u64 = 1024 * 1024;
 /// D3DMetal's library, which its unix libraries load.
 const D3DMETAL_FRAMEWORK: &str = "lib/external/D3DMetal.framework/D3DMetal";
 /// Their output, rewritten by each launch that runs one.
-const PREREQUISITES_LOG: &str = "obelisk-prerequisites.log";
+pub(super) const PREREQUISITES_LOG: &str = "obelisk-prerequisites.log";
 /// The registry GStreamer keeps of the runtime's plugins.
 const GSTREAMER_REGISTRY: &str = "obelisk-gstreamer-registry.bin";
 /// An installer still running after this long is stopped.
-const PREREQUISITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// Success, "a newer version is already installed" and "restart required".
-const INSTALLED: [i32; 3] = [0, 1638, 3010];
+pub(super) const PREREQUISITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Success, "a newer version is already installed" and "restart required"
+/// (including their 8-bit POSIX wait-status truncations 102 and 194).
+pub(super) const INSTALLED: [i32; 5] = [0, 102, 194, 1638, 3010];
 /// DXMT's options, `key=value` each, separated by `;`.
 const DXMT_CONFIG: &str = "DXMT_CONFIG";
 
@@ -79,11 +80,15 @@ static FACTS: Facts = Facts {
             "DOTNET_EnableWriteXorExecute",
             "GST_PLUGIN_SYSTEM_PATH",
             "GST_REGISTRY",
+            "GST_REGISTRY_FORK",
             "CX_APPLEGPTK_LIBD3DSHARED_PATH",
             "D3DMETAL_FRAMEWORK_PATH",
             "WINEDLLPATH_PREPEND",
             "CX_ACTIVE_GRAPHICS_BACKEND",
             "D3DM_SUPPORT_DXR",
+            "D3DM_ENABLE_METALFX",
+            "D3DM_DEVICE_ID",
+            "D3DM_DEVICE_DESCRIPTION",
             "WINE_D3D_CONFIG",
             "D3DM_MAX_FPS",
             "DXMT_METALFX_SPATIAL_SWAPCHAIN",
@@ -137,6 +142,9 @@ impl Adapter for RosettaWine {
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         boot(config, &locations.home)?;
+        super::registry::disable_crash_dialog(&config.prefix);
+        cleanup_volume_drive_links(&config.prefix, install);
+        sync_dlss_metalfx_prefix(config);
         storefront.furnish_prefix(config)?;
         install_prerequisites(config, &locations.home, &storefront.prerequisites_to_run()?)?;
         if config.settings.vr_mode.is_enabled() {
@@ -393,10 +401,17 @@ fn graphics_folders(config: &Config) -> Vec<PathBuf> {
     if config.settings.compatibility {
         return Vec::new();
     }
-    match config.settings.graphics {
+    let mut folders = match config.settings.graphics {
         Graphics::D3DMetal => backends(config),
         Graphics::Dxmt => dll_folders(config, &[DXMT_DLLS]),
+    };
+    if dlss_metalfx_active(config) {
+        let shim = config.prefix.join(DLSS_SHIM_DIR);
+        if shim.is_dir() {
+            folders.insert(0, shim);
+        }
     }
+    folders
 }
 
 /// Those of the DLL `folders` the runtime carries.
@@ -487,6 +502,7 @@ fn environment(config: &Config) -> HashMap<String, String> {
                 .to_string_lossy()
                 .into_owned(),
         );
+        environment.insert("GST_REGISTRY_FORK".into(), "no".into());
     }
     // CrossOver's Wine preloads libd3dshared whatever renders.
     if let Some(library) = d3dmetal(config) {
@@ -513,10 +529,19 @@ fn environment(config: &Config) -> HashMap<String, String> {
     if config.settings.compatibility {
         // wined3d renders through OpenGL, as for Direct3D 9 games.
         environment.insert("WINE_D3D_CONFIG".into(), "renderer=gl".into());
-    } else if config.settings.graphics == Graphics::D3DMetal && !config.settings.options.ray_tracing
-    {
-        // Direct3D 12 offers DirectX Raytracing unless D3DMetal is told not to.
-        environment.insert("D3DM_SUPPORT_DXR".into(), "0".into());
+    } else if config.settings.graphics == Graphics::D3DMetal {
+        if !config.settings.options.ray_tracing {
+            // Direct3D 12 offers DirectX Raytracing unless D3DMetal is told not to.
+            environment.insert("D3DM_SUPPORT_DXR".into(), "0".into());
+        }
+        if config.settings.dlss_metalfx {
+            environment.insert("D3DM_ENABLE_METALFX".into(), "1".into());
+            environment.insert("D3DM_DEVICE_ID".into(), "0x2684".into());
+            environment.insert(
+                "D3DM_DEVICE_DESCRIPTION".into(),
+                "NVIDIA GeForce RTX 4090".into(),
+            );
+        }
     }
     // DXMT upscales its swapchain's picture through MetalFX.
     if config.settings.metalfx_spatial {
@@ -708,8 +733,151 @@ fn unlink_home_folders(profile: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Removes Wine `dosdevices/[d-y]:` (and `::`) symlinks pointing at `/Volumes/*`
+/// mounted disks so external drives or disk images do not stall Wine path probing
+/// or leak unrelated volumes into games, while keeping whichever `/Volumes/<vol>`
+/// holds `install`.
+pub(crate) fn cleanup_volume_drive_links(prefix: &Path, install: &Path) {
+    let dosdevices = prefix.join("dosdevices");
+    let Ok(entries) = fs::read_dir(&dosdevices) else {
+        return;
+    };
+    let install_real = install.canonicalize().unwrap_or_else(|_| install.to_path_buf());
+    let keep_volume = volume_root(&install_real);
+
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !is_removable_drive_link(name_str) {
+            continue;
+        }
+        let Ok(target) = fs::read_link(entry.path()) else {
+            continue;
+        };
+        let Some(target_volume) = volume_root(&target) else {
+            continue;
+        };
+        if keep_volume.as_deref() == Some(target_volume.as_path()) {
+            continue;
+        }
+        let _ = fs::remove_file(entry.path());
+    }
+}
+
+fn is_removable_drive_link(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let (letter, rest) = match bytes.split_first() {
+        Some((&first, tail)) => (first.to_ascii_lowercase(), tail),
+        None => return false,
+    };
+    (b'd'..=b'y').contains(&letter) && (rest == b":" || rest == b"::")
+}
+
+fn volume_root(path: &Path) -> Option<PathBuf> {
+    let mut components = path.components();
+    if components.next()?.as_os_str() != "/" {
+        return None;
+    }
+    if components.next()?.as_os_str() != "Volumes" {
+        return None;
+    }
+    let volume = components.next()?.as_os_str();
+    Some(PathBuf::from("/Volumes").join(volume))
+}
+
+/// Per-prefix DLL shim directory holding `nvngx.dll` / `nvngx.so` symlinks
+/// to Voile's `nvngx-on-metalfx` when DLSS-to-MetalFX is enabled.
+const DLSS_SHIM_DIR: &str = "obelisk-dlss-dlls";
+const DLSS_MARKER: &str = "obelisk-dlss-metalfx";
+
+fn dlss_metalfx_active(config: &Config) -> bool {
+    !config.settings.compatibility
+        && config.settings.graphics == Graphics::D3DMetal
+        && config.settings.dlss_metalfx
+}
+
+/// Stages or cleans up the per-prefix `nvngx.dll` / `nvngx.so` shim and
+/// `HKLM\Software\NVIDIA Corporation\Global\NGXCore\FullPath` registry value
+/// for Rosetta D3DMetal DLSS-to-MetalFX translation.
+fn sync_dlss_metalfx_prefix(config: &Config) {
+    let marker = config.prefix.join(DLSS_MARKER);
+    let shim_dir = config.prefix.join(DLSS_SHIM_DIR);
+    let system32 = config.prefix.join("drive_c/windows/system32");
+    let system_reg = config.prefix.join("system.reg");
+
+    if !dlss_metalfx_active(config) {
+        if marker.is_file() {
+            let _ = fs::remove_file(system32.join("nvngx.dll"));
+            let _ = fs::remove_dir_all(&shim_dir);
+            if system_reg.is_file() {
+                let _ = super::registry::remove_value(
+                    &system_reg,
+                    r"[Software\\NVIDIA Corporation\\Global\\NGXCore]",
+                    "FullPath",
+                );
+            }
+            let _ = fs::remove_file(&marker);
+        }
+        return;
+    }
+
+    let d3dm = config.runtime.join(D3DMETAL_DLLS);
+    let src_pe = d3dm.join("x86_64-windows/nvngx-on-metalfx.dll");
+    let src_unix = d3dm.join("x86_64-unix/nvngx-on-metalfx.so");
+    if !src_pe.is_file() || !src_unix.exists() {
+        return;
+    }
+
+    let win_dir = shim_dir.join("x86_64-windows");
+    let unix_dir = shim_dir.join("x86_64-unix");
+    if fs::create_dir_all(&win_dir).is_err() || fs::create_dir_all(&unix_dir).is_err() {
+        return;
+    }
+    let real_pe = src_pe.canonicalize().unwrap_or(src_pe);
+    let real_unix = src_unix.canonicalize().unwrap_or(src_unix);
+
+    let shim_pe = win_dir.join("nvngx.dll");
+    if fs::read_link(&shim_pe).ok().as_deref() != Some(real_pe.as_path()) {
+        let _ = fs::remove_file(&shim_pe);
+        let _ = std::os::unix::fs::symlink(&real_pe, &shim_pe);
+    }
+    let shim_unix = unix_dir.join("nvngx.so");
+    if fs::read_link(&shim_unix).ok().as_deref() != Some(real_unix.as_path()) {
+        let _ = fs::remove_file(&shim_unix);
+        let _ = std::os::unix::fs::symlink(&real_unix, &shim_unix);
+    }
+
+    if system32.is_dir() {
+        let dest_nvngx = system32.join("nvngx.dll");
+        let _ = fs::copy(&real_pe, &dest_nvngx);
+        let src_nvapi = d3dm.join("x86_64-windows/nvapi64.dll");
+        let dest_nvapi = system32.join("nvapi64.dll");
+        if src_nvapi.is_file() && !dest_nvapi.exists() {
+            let _ = fs::copy(&src_nvapi, &dest_nvapi);
+        }
+    }
+
+    if system_reg.is_file() {
+        let _ = super::registry::upsert_string_value(
+            &system_reg,
+            r"[Software\\NVIDIA Corporation\\Global\\NGXCore]",
+            "FullPath",
+            r"C:\windows\system32",
+        );
+    }
+    let _ = fs::write(&marker, "1");
+}
+
 /// The prerequisites `prefix` ran, as its record keeps them.
-fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
+pub(super) fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
     match fs::read_to_string(prefix.join(PREREQUISITES)) {
         Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
@@ -718,7 +886,7 @@ fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
 }
 
 /// Records `ran` as the prerequisites `prefix` ran.
-fn record_prerequisites(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
+pub(super) fn record_prerequisites(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
     let text: Vec<_> = ran.iter().map(String::as_str).collect();
     obelisk_core::write_atomic(&prefix.join(PREREQUISITES), text.join("\n").as_bytes())
 }
@@ -821,7 +989,7 @@ fn run_prerequisite(
 
 /// Whether `program` installs a Visual C++ runtime, as Microsoft names its
 /// installers: vc_redist or, before 2015, vcredist.
-fn visual_cpp_installer(program: &Path) -> bool {
+pub(super) fn visual_cpp_installer(program: &Path) -> bool {
     program
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())

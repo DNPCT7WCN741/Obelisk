@@ -11,6 +11,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub mod analyze;
+pub mod engine_logs;
+
 /// Obelisk's logs, in the user's home.
 const LOGS: &str = "Library/Logs/Obelisk";
 /// The words starting a launch's reports, in the order a report lists them.
@@ -164,16 +167,25 @@ fn game_files(home: &Path, game: Game<'_>) -> Vec<PathBuf> {
             played = Some((build, modified));
         }
     }
+    let listing = listing(&folder(home, game.store()));
     if let Some((build, _)) = played {
         let log = game_log(home, game, build);
         let logs = [previous_log(&log), input_log(&log)];
         files.extend(
-            std::iter::once(log)
+            std::iter::once(log.clone())
                 .chain(logs)
                 .filter(|path| modified(path).is_some()),
         );
+        if let Some(stem) = log.file_stem().and_then(|s| s.to_str()) {
+            let thread_prefix = format!("{stem}-threads-");
+            let mut dumps: Vec<&(String, PathBuf, SystemTime)> = listing
+                .iter()
+                .filter(|(name, _, _)| name.starts_with(&thread_prefix) && name.ends_with(".txt"))
+                .collect();
+            dumps.sort_by_key(|(_, _, modified)| std::cmp::Reverse(*modified));
+            files.extend(dumps.into_iter().take(2).map(|(_, path, _)| path.clone()));
+        }
     }
-    let listing = listing(&folder(home, game.store()));
     for word in REPORTS {
         let prefix = report_prefix(word, game.id());
         let mut newest: Option<&(String, PathBuf, SystemTime)> = None;

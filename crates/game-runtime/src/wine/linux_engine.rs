@@ -382,9 +382,10 @@ impl Adapter for LinuxEngine {
 
     /// The prefix is created through the engine on first use, lsteamclient
     /// is led to Valve's Linux steamclient for a storefront whose games reach
-    /// it, the storefront furnishes the prefix, and Neptune's Direct3D goes
-    /// into it before each launch. Storefront prerequisites do not run there.
-    /// D3DMetal is translated before a game that renders with it starts.
+    /// it, the storefront furnishes the prefix, any pending storefront
+    /// prerequisites (such as OpenAL, DirectX, or Visual C++ redistributables)
+    /// run once in the prefix, and Neptune's Direct3D goes into it before each
+    /// launch. D3DMetal is translated before a game that renders with it starts.
     /// Fails with WineIncomplete, before the prefix is created too, when the
     /// runtime lost a library a launch takes from it: security software has
     /// taken Neptune's out of players' runtimes as Voile installed. A prefix
@@ -395,7 +396,7 @@ impl Adapter for LinuxEngine {
         &self,
         config: &Config,
         locations: &crate::Locations,
-        _install: &Path,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         if !installed(config) {
@@ -412,6 +413,7 @@ impl Adapter for LinuxEngine {
         if created {
             boot(config, "--init")?;
         }
+        super::registry::disable_crash_dialog(&config.prefix);
         // wineboot registers Wine Mono's .NET support package when it creates
         // a prefix. A prefix created before the Linux engine bound Mono lacks
         // it: updating the prefix once registers it.
@@ -428,6 +430,7 @@ impl Adapter for LinuxEngine {
             link_steam_client(config)?;
         }
         storefront.furnish_prefix(config)?;
+        install_prerequisites(config, install, &storefront.prerequisites_to_run()?)?;
         let system32 = config.prefix.join("drive_c/windows/system32");
         for (library, name) in direct3d.iter().zip(DIRECT3D) {
             fs::copy(library, system32.join(name))?;
@@ -437,7 +440,7 @@ impl Adapter for LinuxEngine {
             fs::copy(&neptune, copy)?;
         }
         if config.settings.vr_mode.is_enabled() {
-            crate::vr::prepare_linux_prefix(config, locations, _install)?;
+            crate::vr::prepare_linux_prefix(config, locations, install)?;
         } else {
             crate::vr::disable_in_prefix(config);
         }
@@ -781,6 +784,138 @@ fn boot(config: &Config, action: &str) -> Result<(), Error> {
         return Err(Error::StartFailed);
     }
     Ok(())
+}
+
+/// Runs, in order, the storefront prerequisites this Linux-engine prefix has
+/// not run yet (such as Steam's OpenAL, DirectX, or Visual C++ installers).
+/// One that fails or outlasts its timeout runs again on the next launch; the
+/// game still starts so it can report anything still missing.
+fn install_prerequisites(
+    config: &Config,
+    install: &Path,
+    prerequisites: &[super::Prerequisite],
+) -> Result<(), Error> {
+    let mut ran = super::rosetta::ran_prerequisites(&config.prefix)?;
+    let pending: Vec<_> = prerequisites
+        .iter()
+        .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let Ok(canonical_install) = install.canonicalize() else {
+        return Ok(());
+    };
+    let log = fs::File::create(config.prefix.join(super::rosetta::PREREQUISITES_LOG))?;
+    for prerequisite in pending {
+        if run_prerequisite(config, install, &canonical_install, prerequisite, &log)? {
+            ran.insert(prerequisite.id.clone());
+            super::rosetta::record_prerequisites(&config.prefix, &ran)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether every program of `prerequisite` ran inside the Linux engine and
+/// reported a success exit code.
+fn run_prerequisite(
+    config: &Config,
+    install: &Path,
+    canonical_install: &Path,
+    prerequisite: &super::Prerequisite,
+    log: &fs::File,
+) -> Result<bool, Error> {
+    let engine = config.runtime.join("engine");
+    let bind = binds(config, Some(canonical_install))?;
+    let host_win_raw = super::windows_path(install);
+    let host_win_canon = super::windows_path(canonical_install);
+    let guest_win_root = format!("Z:{}", GAME.replace('/', "\\"));
+    for (program, arguments) in &prerequisite.programs {
+        let Some(guest_program) = guest_path(canonical_install, program) else {
+            return Ok(false);
+        };
+        let guest_cwd = program
+            .parent()
+            .and_then(|parent| guest_path(canonical_install, parent))
+            .unwrap_or_else(|| GAME.to_owned());
+        let rewritten = rewrite_windows_root(arguments, &host_win_raw, &guest_win_root);
+        let rewritten = if host_win_canon.eq_ignore_ascii_case(&host_win_raw) {
+            rewritten
+        } else {
+            rewrite_windows_root(&rewritten, &host_win_canon, &guest_win_root)
+        };
+        let script = program
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(extension.to_ascii_lowercase().as_str(), "cmd" | "bat")
+            });
+        let mut command = Command::new(engine.join("run-with-timeout.sh"));
+        command
+            .arg(super::rosetta::PREREQUISITE_TIMEOUT.as_secs().to_string())
+            .arg(engine.join("fexdarwin-run"))
+            .args(["--cwd", &guest_cwd]);
+        for (name, value) in guest_environment(config) {
+            command.arg("--env").arg(format!("{name}={value}"));
+        }
+        if super::rosetta::visual_cpp_installer(program) {
+            command
+                .arg("--env")
+                .arg("CX_HIDE_BUILTIN_VERSION_RESOURCES=1");
+        }
+        command.args([
+            "/bin/sh",
+            "-c",
+            "/opt/wine/bin/wineserver -p0; /opt/wine/bin/wine \"$@\"; status=$?; /opt/wine/bin/wineserver -w; exit $status",
+            "sh",
+        ]);
+        if script {
+            command
+                .args(["cmd", "/c"])
+                .arg(format!("Z:{}", guest_program.replace('/', "\\")));
+        } else {
+            command.arg(&guest_program);
+        }
+        command
+            .args(super::command_line(&rewritten))
+            .env_clear()
+            .env("FEXDARWIN_LKD", "1")
+            .env("FEXDARWIN_ROOT", config.runtime.join("root"))
+            .env("FEXDARWIN_ROOT_RO", "1")
+            .env("FEXDARWIN_BIND", &bind)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log.try_clone()?);
+        let status = command.status()?;
+        if !status
+            .code()
+            .is_some_and(|code| super::rosetta::INSTALLED.contains(&code))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Replaces case-insensitive occurrences of `from` with `to` in `text`,
+/// translating host `Z:\...` installation paths in prerequisite command lines
+/// to the Linux guest's `Z:\opt\game`.
+fn rewrite_windows_root(text: &str, from: &str, to: &str) -> String {
+    if from.is_empty() {
+        return text.to_owned();
+    }
+    let lower_text = text.to_ascii_lowercase();
+    let lower_from = from.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(offset) = lower_text[cursor..].find(&lower_from) {
+        let start = cursor + offset;
+        out.push_str(&text[cursor..start]);
+        out.push_str(to);
+        cursor = start + from.len();
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// The engine's folders as the guest sees them; a launch adds the game.

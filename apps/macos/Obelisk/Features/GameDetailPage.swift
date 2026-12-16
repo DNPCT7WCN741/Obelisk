@@ -1,30 +1,48 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Set by `GameDetailPage` when the Launch Settings / News (or About)
+    /// toggle replaces the storefront section's standalone heading.
+    @Entry var hidesDetailSectionTitle = false
+}
+
 /// A storefront's game page: the game's wide artwork reaching under the
 /// browser's glass bar, its cover overlapping the artwork's lower edge, its
 /// launch row and metrics beside the cover, then what only the storefront shows.
 /// Opened from the library, the page reveals itself around the cover flying
 /// in: the artwork settles, then the header and the content rise.
-struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Content: View>: View {
+struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Status: View, Content: View>: View {
     @Bindable var model: Model
     let game: Model.Game
     let size: String?
     /// Whether a game never played says so, rather than showing no last
     /// played date and no playtime.
     let showsUnplayed: Bool
+    /// Title & SF Symbol for the secondary tab beside Launch Settings (e.g.
+    /// "News" on Steam, "About" on Epic / GOG / Xbox).
+    let secondaryTabTitle: String
+    let secondaryTabSymbol: String
     private let context: GamePageContext<HeroArtwork, Cover>
+    private let status: Status
     private let content: Content
     @State private var appeared = false
-    /// The launch settings sheet of the installed Windows build, while open.
-    @State private var launchSettings: LaunchSettingsModel?
+    /// Active lower section tab when an installed Windows build is selected.
+    @State private var detailTab: GameDetailTab = .launchSettings
+    /// Inline launch settings model for the currently selected installed Windows build.
+    @State private var inlineLaunchSettings: LaunchSettingsModel?
+    @State private var inlineLaunchSettingsKey: String?
     /// The Versions sheet of the build the page shows, while open.
     @State private var versions: GameVersionsModel?
     @State private var isCompact = false
     /// Whether the installed Windows build supports VR (or has VR enabled) and its saved mode.
     @State private var showsVRSwitch = false
     @State private var savedVRMode: LaunchVrMode = .off
-    @State private var vrRefreshToken = 0
     @State private var showingVRminNotes = false
+    /// Post-crash diagnosis for the latest abnormal exit of this game.
+    @State private var crashDiagnosis: CrashDiagnosis?
+    @State private var diagnosedSessionId: String?
+    /// Note shown when DLSS-to-MetalFX was automatically reverted after a rapid crash.
+    @State private var dlssRevertedMessage: String?
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,6 +61,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         context: GamePageContext<HeroArtwork, Cover>,
         size: String?,
         showsUnplayed: Bool = false,
+        secondaryTabTitle: String = L10n.string("ui.game.about"),
+        secondaryTabSymbol: String = "info.circle",
+        @ViewBuilder status: () -> Status,
         @ViewBuilder content: () -> Content
     ) {
         self.model = model
@@ -50,7 +71,33 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         self.context = context
         self.size = size
         self.showsUnplayed = showsUnplayed
+        self.secondaryTabTitle = secondaryTabTitle
+        self.secondaryTabSymbol = secondaryTabSymbol
+        self.status = status()
         self.content = content()
+    }
+
+    init(
+        model: Model,
+        game: Model.Game,
+        context: GamePageContext<HeroArtwork, Cover>,
+        size: String?,
+        showsUnplayed: Bool = false,
+        secondaryTabTitle: String = L10n.string("ui.game.about"),
+        secondaryTabSymbol: String = "info.circle",
+        @ViewBuilder content: () -> Content
+    ) where Status == EmptyView {
+        self.init(
+            model: model,
+            game: game,
+            context: context,
+            size: size,
+            showsUnplayed: showsUnplayed,
+            secondaryTabTitle: secondaryTabTitle,
+            secondaryTabSymbol: secondaryTabSymbol,
+            status: { EmptyView() },
+            content: content
+        )
     }
 
     private var installations: GameInstallations<Model.Store> { model.installations }
@@ -104,9 +151,6 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         .sheet(isPresented: $achievements.isPresented) {
             GameAchievementsView(model: achievements, gameName: name, retry: model.reloadAchievements)
         }
-        .sheet(item: $launchSettings, onDismiss: { vrRefreshToken += 1 }) {
-            LaunchSettingsSheet(model: $0, gameName: name)
-        }
         .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
         .sheet(isPresented: $showingVRminNotes) {
             if let vr = appModel?.vr, let release = vr.latestVRminRelease {
@@ -122,9 +166,51 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 )
             }
         }
-        .task(id: "\(installations.selectedReceipt?.id ?? "")|\(installations.selectedReceipt?.directory ?? "")|\(vrRefreshToken)") {
+        .task(id: selectedWindowsReceiptKey) {
+            syncInlineLaunchSettingsModel()
             await loadVRModeState()
         }
+        .onChange(of: game.id) { _, _ in
+            detailTab = .launchSettings
+            crashDiagnosis = nil
+            diagnosedSessionId = nil
+            dlssRevertedMessage = nil
+        }
+        .task(id: abnormalExitSessionId) {
+            await handleAbnormalExitIfNeeded()
+        }
+        .onChange(of: inlineLaunchSettings?.settings?.vrMode) { _, mode in
+            if let mode {
+                savedVRMode = mode
+            }
+        }
+    }
+
+    private var selectedWindowsReceipt: InstallationReceipt<Model.Store.GameID>? {
+        guard let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
+        return receipt
+    }
+
+    private var selectedWindowsReceiptKey: String {
+        guard let receipt = selectedWindowsReceipt else { return "" }
+        return "\(receipt.id)|\(receipt.directory)"
+    }
+
+    private func syncInlineLaunchSettingsModel() {
+        guard let receipt = selectedWindowsReceipt else {
+            inlineLaunchSettings = nil
+            inlineLaunchSettingsKey = nil
+            return
+        }
+        let key = "\(receipt.id)|\(receipt.directory)"
+        guard inlineLaunchSettingsKey != key || inlineLaunchSettings == nil else { return }
+        inlineLaunchSettingsKey = key
+        inlineLaunchSettings = LaunchSettingsModel(
+            load: { [installations] in try await installations.launchSettings(receipt) },
+            save: { [installations] in
+                try await installations.setLaunchSettings(receipt, choices: $0)
+            }
+        )
     }
 
     /// Opens the Versions sheet of the build the page shows: what its
@@ -214,8 +300,15 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                         }
                     }
                     if let id = Model.Store.storeGameID(game.id) {
-                        GameReportButton(subject: .game(store: Model.Store.storefront, id: id, name: name),
-                                         gameName: name)
+                        GameReportButton(
+                            subject: .game(
+                                store: Model.Store.storefront,
+                                id: id,
+                                name: name,
+                                installDirectory: installations.selectedReceipt?.directory
+                            ),
+                            gameName: name
+                        )
                     }
                     if let receipt = installations.selectedReceipt {
                         GameManagementButton(
@@ -225,15 +318,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                             verify: { installations.verify(receipt) },
                             remove: { installations.uninstall(receipt) },
                             directory: receipt.directory,
-                            versions: versionsAction,
-                            launchSettings: receipt.platform == .mac ? nil : {
-                                launchSettings = LaunchSettingsModel(
-                                    load: { [installations] in try await installations.launchSettings(receipt) },
-                                    save: { [installations] in
-                                        try await installations.setLaunchSettings(receipt, choices: $0)
-                                    }
-                                )
-                            }
+                            versions: versionsAction
                         )
                         .id(receipt.id + receipt.directory)
                     } else if let incomplete = installations.selectedIncompleteReceipt {
@@ -340,14 +425,54 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         )
     }
 
-    /// Notices, then what only the storefront shows of the game.
+    /// Notices, then either the Launch Settings / News (or About) toggle for
+    /// installed Windows builds or the storefront's section on its own.
     private var details: some View {
         VStack(alignment: .leading, spacing: 26) {
             StorefrontWarningBanner(message: $model.storageWarning)
+            if let reverted = dlssRevertedMessage {
+                CrashDiagnosisBanner(
+                    title: L10n.string("ui.launch.dlss_reverted.title"),
+                    summary: reverted,
+                    suggestion: nil,
+                    onDismiss: { dlssRevertedMessage = nil }
+                )
+            }
+            if let diagnosis = crashDiagnosis {
+                CrashDiagnosisBanner(
+                    title: diagnosis.title,
+                    summary: diagnosis.summary,
+                    suggestion: diagnosis.suggestion,
+                    onDismiss: { crashDiagnosis = nil }
+                )
+            }
             if let message = model.gameSessionMessage {
                 Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            content
+            status
+            if selectedWindowsReceipt != nil {
+                VStack(alignment: .leading, spacing: 20) {
+                    GameDetailSectionSwitch(
+                        selection: $detailTab,
+                        secondaryTitle: secondaryTabTitle,
+                        secondarySymbol: secondaryTabSymbol
+                    )
+                    switch detailTab {
+                    case .launchSettings:
+                        if let launchSettingsModel = inlineLaunchSettings {
+                            LaunchSettingsInlineView(
+                                model: launchSettingsModel,
+                                installDirectory: selectedWindowsReceipt?.directory
+                            )
+                        }
+                    case .storefront:
+                        content
+                            .environment(\.hidesDetailSectionTitle, true)
+                    }
+                }
+            } else {
+                content
+            }
         }
         .padding(.horizontal, ObeliskStyle.contentPadding)
         .padding(.top, 34)
@@ -393,12 +518,56 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         savedVRMode = settings?.vrMode ?? .off
     }
 
+    private var abnormalExitSessionId: String? {
+        guard let exit = installations.sessions.lastAbnormalExit, exit.game == game.id else { return nil }
+        return exit.sessionId
+    }
+
+    private func handleAbnormalExitIfNeeded() async {
+        guard let exit = installations.sessions.lastAbnormalExit,
+              exit.game == game.id,
+              diagnosedSessionId != exit.sessionId else { return }
+        diagnosedSessionId = exit.sessionId
+
+        if let storeId = Model.Store.storeGameID(game.id) {
+            let locations = ObeliskLocations.live
+            let subject = DiagnosticsSubject.game(storefront: Model.Store.storefront, id: storeId)
+            let diagnosis = await Task.detached(priority: .utility) {
+                diagnoseGameCrash(locations: locations, subject: subject)
+            }.value
+            if !Task.isCancelled {
+                crashDiagnosis = diagnosis
+            }
+        }
+
+        // Auto-revert DLSS-to-MetalFX if the game crashed within 180 seconds of launch.
+        if exit.played.seconds <= 180, let receipt = selectedWindowsReceipt {
+            if let current = try? await installations.launchSettings(receipt),
+               current.dlssMetalfx {
+                if let inlineLaunchSettings, inlineLaunchSettings.settings != nil {
+                    inlineLaunchSettings.choose { $0.dlssMetalfx = false }
+                } else {
+                    var choices = current.choices
+                    choices.dlssMetalfx = false
+                    _ = try? await installations.setLaunchSettings(receipt, choices: choices)
+                }
+                if !Task.isCancelled {
+                    dlssRevertedMessage = L10n.string("ui.launch.dlss_reverted.message")
+                }
+            }
+        }
+    }
+
     private func applyVRSwitch(_ enableVR: Bool, for receipt: InstallationReceipt<Model.Store.GameID>) {
         if enableVR {
             appModel?.vr.ensureRunning()
         }
         let targetMode: LaunchVrMode = enableVR ? (savedVRMode == .off ? .auto : savedVRMode) : .off
         savedVRMode = targetMode
+        if let inlineLaunchSettings, inlineLaunchSettings.settings != nil {
+            inlineLaunchSettings.choose { $0.vrMode = targetMode == .off ? nil : targetMode }
+            return
+        }
         Task {
             guard let current = try? await installations.launchSettings(receipt) else { return }
             var choices = current.choices
@@ -480,6 +649,55 @@ struct GamePageCard: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: shape)
             .overlay { shape.strokeBorder(palette.border, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+/// Dismissible diagnostic banner shown on a game's page after an abnormal exit.
+private struct CrashDiagnosisBanner: View {
+    let title: String
+    let summary: String
+    let suggestion: String?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.orange)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let suggestion, !suggestion.isEmpty {
+                    Text(suggestion)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 8)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.string("ui.common.close"))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.orange.opacity(0.32), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 }
 

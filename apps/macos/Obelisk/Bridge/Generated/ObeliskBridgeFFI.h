@@ -987,6 +987,11 @@ uint64_t uniffi_obelisk_bridge_fn_method_xboxsignin_posted(uint64_t ptr, RustBuf
 RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_BACKUP_WINE_PREFIX_SAVES
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_BACKUP_WINE_PREFIX_SAVES
+RustBuffer uniffi_obelisk_bridge_fn_func_backup_wine_prefix_saves(RustBuffer locations, RustBuffer prefix, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DOWNLOAD_DEFAULT_WINE_ENGINE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DOWNLOAD_DEFAULT_WINE_ENGINE
 uint64_t uniffi_obelisk_bridge_fn_func_download_default_wine_engine(RustBuffer locations
@@ -997,9 +1002,19 @@ uint64_t uniffi_obelisk_bridge_fn_func_download_default_wine_engine(RustBuffer l
 void uniffi_obelisk_bridge_fn_func_force_quit_custom_executable(uint32_t pid, RustBuffer prefix, RustBuffer runner, RustBuffer locations, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_INSTALL_CUSTOM_VCPP
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_INSTALL_CUSTOM_VCPP
+uint64_t uniffi_obelisk_bridge_fn_func_install_custom_vcpp(RustBuffer prefix, RustBuffer engine, RustBuffer runner, RustBuffer locations
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_IS_CUSTOM_PROCESS_RUNNING
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_IS_CUSTOM_PROCESS_RUNNING
 int8_t uniffi_obelisk_bridge_fn_func_is_custom_process_running(uint32_t pid, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_IS_CUSTOM_VCPP_INSTALLED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_IS_CUSTOM_VCPP_INSTALLED
+int8_t uniffi_obelisk_bridge_fn_func_is_custom_vcpp_installed(RustBuffer prefix, RustBuffer engine, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_IS_DEFAULT_WINE_INSTALLED
@@ -1032,9 +1047,19 @@ RustBuffer uniffi_obelisk_bridge_fn_func_recommended_graphics_backend(RustBuffer
 void uniffi_obelisk_bridge_fn_func_stop_custom_executable(uint32_t pid, RustBuffer prefix, RustBuffer runner, RustBuffer locations, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSE_GAME_CRASH
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSE_GAME_CRASH
+RustBuffer uniffi_obelisk_bridge_fn_func_diagnose_game_crash(RustBuffer locations, RustBuffer subject, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSTIC_FILES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSTIC_FILES
 RustBuffer uniffi_obelisk_bridge_fn_func_diagnostic_files(RustBuffer locations, RustBuffer subject, RustBuffer now, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_ENGINE_DIAGNOSTIC_LOGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_ENGINE_DIAGNOSTIC_LOGS
+RustBuffer uniffi_obelisk_bridge_fn_func_engine_diagnostic_logs(RustBuffer locations, RustBuffer install_path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_WITHOUT_METAL_HUD_FRAMES
@@ -1082,6 +1107,11 @@ int8_t uniffi_obelisk_bridge_fn_func_gog_is_login_redirect(RustBuffer url, RustC
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_GOG_LOGIN_URL
 RustBuffer uniffi_obelisk_bridge_fn_func_gog_login_url(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_HAS_NVIDIA_STREAMLINE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_HAS_NVIDIA_STREAMLINE
+int8_t uniffi_obelisk_bridge_fn_func_has_nvidia_streamline(RustBuffer install_path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_SET_DISPLAY_REFRESH_RATE
@@ -1434,6 +1464,12 @@ void ffi_obelisk_bridge_rust_future_free_void(uint64_t handle
 void ffi_obelisk_bridge_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_BACKUP_WINE_PREFIX_SAVES
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_BACKUP_WINE_PREFIX_SAVES
+uint16_t uniffi_obelisk_bridge_checksum_func_backup_wine_prefix_saves(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DOWNLOAD_DEFAULT_WINE_ENGINE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DOWNLOAD_DEFAULT_WINE_ENGINE
 uint16_t uniffi_obelisk_bridge_checksum_func_download_default_wine_engine(void
@@ -1446,9 +1482,21 @@ uint16_t uniffi_obelisk_bridge_checksum_func_force_quit_custom_executable(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_INSTALL_CUSTOM_VCPP
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_INSTALL_CUSTOM_VCPP
+uint16_t uniffi_obelisk_bridge_checksum_func_install_custom_vcpp(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_IS_CUSTOM_PROCESS_RUNNING
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_IS_CUSTOM_PROCESS_RUNNING
 uint16_t uniffi_obelisk_bridge_checksum_func_is_custom_process_running(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_IS_CUSTOM_VCPP_INSTALLED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_IS_CUSTOM_VCPP_INSTALLED
+uint16_t uniffi_obelisk_bridge_checksum_func_is_custom_vcpp_installed(void
     
 );
 #endif
@@ -1488,9 +1536,21 @@ uint16_t uniffi_obelisk_bridge_checksum_func_stop_custom_executable(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DIAGNOSE_GAME_CRASH
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DIAGNOSE_GAME_CRASH
+uint16_t uniffi_obelisk_bridge_checksum_func_diagnose_game_crash(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DIAGNOSTIC_FILES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DIAGNOSTIC_FILES
 uint16_t uniffi_obelisk_bridge_checksum_func_diagnostic_files(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_ENGINE_DIAGNOSTIC_LOGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_ENGINE_DIAGNOSTIC_LOGS
+uint16_t uniffi_obelisk_bridge_checksum_func_engine_diagnostic_logs(void
     
 );
 #endif
@@ -1545,6 +1605,12 @@ uint16_t uniffi_obelisk_bridge_checksum_func_gog_is_login_redirect(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_GOG_LOGIN_URL
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_GOG_LOGIN_URL
 uint16_t uniffi_obelisk_bridge_checksum_func_gog_login_url(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_HAS_NVIDIA_STREAMLINE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_HAS_NVIDIA_STREAMLINE
+uint16_t uniffi_obelisk_bridge_checksum_func_has_nvidia_streamline(void
     
 );
 #endif

@@ -317,6 +317,7 @@ pub(crate) struct Session<P: Provider> {
     admission: Mutex<()>,
     cancel: CancelToken,
     root: PathBuf,
+    helpers: PathBuf,
     questions: Arc<Questions>,
     presence: Presence,
     rosetta: crate::supervisor::rosetta::Gate,
@@ -597,6 +598,7 @@ pub(crate) fn serve<L: Launch>(
         admission: Mutex::new(()),
         cancel: CancelToken::new(),
         root: opening.root,
+        helpers: opening.helpers.clone(),
         questions: questions.clone(),
         presence: Presence::new(opening.status),
         rosetta: crate::supervisor::rosetta::Gate::new(
@@ -758,11 +760,37 @@ async fn run<L: Launch>(
         });
     // Metal reports the game's frames to its log, and shows them over the
     // game only to a player who asked in its launch settings.
-    let shown = wine.is_some_and(|wine| wine.settings.performance_hud);
+    let shown = wine.as_ref().is_some_and(|wine| wine.settings.performance_hud);
     prepared.environment.extend(
         crate::metal_hud::environment(shown)
             .map(|(name, value)| (name.to_owned(), value.to_owned())),
     );
+    // Inject Obelisk's Metal nil-resource guard when D3DMetal + Ray Tracing is
+    // active on Rosetta (unless explicitly opted out via OBELISK_METAL_GUARD=0).
+    if let Some(wine) = wine.as_ref()
+        && wine.settings.engine == crate::wine::Engine::Rosetta
+        && !wine.settings.compatibility
+        && wine.settings.graphics == crate::wine::Graphics::D3DMetal
+        && wine.settings.options.ray_tracing
+        && wine.settings.variables.get("OBELISK_METAL_GUARD").map(String::as_str) != Some("0")
+    {
+        let guard_dylib = session.helpers.join("libobelisk_metal_guard.dylib");
+        if guard_dylib.is_file() {
+            let guard_path = guard_dylib.to_string_lossy().into_owned();
+            prepared
+                .environment
+                .entry("DYLD_INSERT_LIBRARIES".to_owned())
+                .and_modify(|existing| {
+                    if !existing.split(':').any(|p| p == guard_path) {
+                        if !existing.is_empty() {
+                            existing.push(':');
+                        }
+                        existing.push_str(&guard_path);
+                    }
+                })
+                .or_insert(guard_path);
+        }
+    }
     let _ = session.launched.set(super::quit::Game {
         environment: target.environment.clone(),
         installation: target.installation.clone(),
@@ -836,8 +864,16 @@ async fn run<L: Launch>(
         });
     }
     let watching = launch.watch(&host, session);
+    let guard = session
+        .wine
+        .get()
+        .and_then(Option::as_ref)
+        .and_then(crate::wine::guard::Monitor::start);
     let began = Instant::now();
     let status = game.exit().await;
+    if let Some(guard) = guard {
+        guard.stop();
+    }
     let seconds = began.elapsed().as_secs();
     let exit = status.code().unwrap_or(-1);
     drop(input);

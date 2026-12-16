@@ -788,6 +788,18 @@ fn boot(config: &Config, action: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether `program` is a Microsoft .NET Framework redistributable installer
+/// (`dotNetFx*.exe`, `NDP*.exe`). Wine Mono already provides .NET 2.0–4.8 in
+/// the prefix, and Microsoft's `/passive` setup GUI hangs under the headless
+/// Linux Engine prerequisite runner because no display driver is attached.
+fn dotnet_installer(program: &Path) -> bool {
+    let Some(name) = program.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".exe") && (lower.starts_with("dotnetfx") || lower.starts_with("ndp"))
+}
+
 /// Runs, in order, the storefront prerequisites this Linux-engine prefix has
 /// not run yet (such as Steam's OpenAL, DirectX, or Visual C++ installers).
 /// One that fails or outlasts its timeout runs again on the next launch; the
@@ -798,6 +810,7 @@ fn install_prerequisites(
     prerequisites: &[super::Prerequisite],
 ) -> Result<(), Error> {
     let mut ran = super::rosetta::ran_prerequisites(&config.prefix)?;
+    let has_mono = mono(config).is_some();
     let pending: Vec<_> = prerequisites
         .iter()
         .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
@@ -810,6 +823,17 @@ fn install_prerequisites(
     };
     let log = fs::File::create(config.prefix.join(super::rosetta::PREREQUISITES_LOG))?;
     for prerequisite in pending {
+        if has_mono
+            && !prerequisite.programs.is_empty()
+            && prerequisite
+                .programs
+                .iter()
+                .all(|(program, _)| dotnet_installer(program))
+        {
+            ran.insert(prerequisite.id.clone());
+            super::rosetta::record_prerequisites(&config.prefix, &ran)?;
+            continue;
+        }
         if run_prerequisite(config, install, &canonical_install, prerequisite, &log)? {
             ran.insert(prerequisite.id.clone());
             super::rosetta::record_prerequisites(&config.prefix, &ran)?;

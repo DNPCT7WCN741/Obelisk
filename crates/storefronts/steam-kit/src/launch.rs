@@ -34,7 +34,8 @@ pub fn plan(
     }
     let root = LaunchDirectory::new(directory).map_err(shared_error)?;
     let config = configuration_on(app, platform, branch)
-        .or_else(|| vr_only_configuration(app, platform))
+        .or_else(|| fallback_configuration(app, platform, "vr"))
+        .or_else(|| fallback_configuration(app, platform, "config"))
         .ok_or(LaunchError(
             "backend.steam.launch.noCompatibleConfiguration".into(),
         ))?;
@@ -91,15 +92,25 @@ pub(crate) fn configuration_on<'a>(
         .or_else(|| preferred(options))
 }
 
-/// The VR entry of a game whose publisher gives `platform` no other way to
-/// start it, as Half-Life: Alyx does on Windows. Only starting a game falls
-/// back to it: a VR entry still says nothing of which build to install.
-fn vr_only_configuration(app: &AppInfo, platform: Platform) -> Option<&LaunchConfig> {
+/// A fallback launch entry (`"vr"` for VR-only games such as Half-Life: Alyx,
+/// or `"config"` when a publisher tags a platform's only launcher as `"config"`,
+/// as Danganronpa 1 & 2 do on Windows). Only starting a game falls back to it:
+/// neither establishes a platform's build during installation.
+fn fallback_configuration<'a>(
+    app: &'a AppInfo,
+    platform: Platform,
+    launch_type: &str,
+) -> Option<&'a LaunchConfig> {
     app.launch_configs
         .iter()
         .filter(|config| supports_platform(&config.os_list, platform))
-        .filter(|config| config.launch_type.eq_ignore_ascii_case("vr"))
-        .min_by_key(|config| config.os_arch.as_deref() == Some("32"))
+        .filter(|config| config.launch_type.eq_ignore_ascii_case(launch_type))
+        .min_by_key(|config| {
+            (
+                config.os_list.is_empty(),
+                config.os_arch.as_deref() == Some("32"),
+            )
+        })
 }
 
 /// The best of `options` to start: the best ranked type, then one that names
@@ -146,16 +157,13 @@ fn shared_error(error: obelisk_core::launch::LaunchError) -> LaunchError {
 }
 
 fn launch_rank(config: &LaunchConfig) -> Option<u8> {
-    // Special uninstall, editor and VR entries must not become the default.
-    // A "config" entry ranks below every normal game entry so a standalone
-    // setup utility never displaces the game, while still working as a
-    // fallback when a publisher tags the platform's only launcher as "config"
-    // (for example Danganronpa 1 & 2's Windows Launcher.exe).
+    // Special config, uninstall, editor and VR entries must not become the
+    // default. `plan()` falls back to `"vr"` and `"config"` only when no
+    // normal game entry exists for the platform.
     match config.launch_type.to_ascii_lowercase().as_str() {
         "default" => Some(0),
         "" | "none" => Some(1),
         "option1" | "option2" | "option3" | "option4" => Some(2),
-        "config" => Some(3),
         _ => None,
     }
 }

@@ -107,6 +107,7 @@ final class Foveator {
     let eyesNv12Pipe: MTLComputePipelineState, sbsNv12Pipe: MTLComputePipelineState, bgraNv12Pipe: MTLComputePipelineState, fovNv12Pipe: MTLComputePipelineState
     let cache: CVMetalTextureCache
     private var src: MTLTexture?
+    private let sourceMipLevels: Int
     init?() {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
         dev = d; queue = q
@@ -321,12 +322,22 @@ final class Foveator {
         let ld = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: 1024, height: 3, mipmapped: false)
         ld.usage = .shaderRead
         guard let l = d.makeTexture(descriptor: ld) else { return nil }
+        // sampleFov selects LOD from the LUT slope scaled by the source
+        // to output ratio. Include both levels of every trilinear lookup.
+        var maxFootprint: Float = 1
         for (row, c) in [FOVEA.cx[0], FOVEA.cx[1], FOVEA.cy].enumerated() {
             // (sin foveated encoding, la tabla no cambia nada: cada punto va a su mismo lugar)
             let v = FOVEA.on ? FOVEA.forward(c) : (0..<1024).map { Float($0) / 1023 }
+            if FOVEA.on {
+                let ratio = row == 2 ? Float(SH) / Float(H) : Float(SW) / Float(W)
+                for i in 1..<v.count {
+                    maxFootprint = max(maxFootprint, (v[i] - v[i - 1]) * 1023 * ratio)
+                }
+            }
             v.withUnsafeBytes { l.replace(region: MTLRegionMake2D(0, row, 1024, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4096) }
         }
         lut = l
+        sourceMipLevels = 1 + Int(ceil(log2(maxFootprint)))
         var tc: CVMetalTextureCache?
         CVMetalTextureCacheCreate(nil, nil, d, nil, &tc)
         guard let t = tc else { return nil }
@@ -337,6 +348,7 @@ final class Foveator {
     func source(_ w: Int, _ h: Int, _ fmt: MTLPixelFormat) -> MTLTexture? {
         if let s = src, s.width == w, s.height == h, s.pixelFormat == fmt { return s }
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: true)
+        td.mipmapLevelCount = min(td.mipmapLevelCount, sourceMipLevels)
         td.usage = [.shaderRead, .renderTarget]
         td.storageMode = .private   // (solo la usa la GPU: privada es más rápida que compartida)
         src = dev.makeTexture(descriptor: td)
@@ -389,7 +401,8 @@ final class Foveator {
     /// gpu: la memoria compartida vista por la GPU y dónde empieza el cuadro: la imagen se copia en la GPU directo desde
     /// ahí (sin pasar por el procesador: menos espera). Sin ella, se copia con el procesador.
     func warpPixels(_ ptr: UnsafeRawPointer, ew: Int, eh: Int, isRGBA: Bool, rects: [SIMD4<Float>], into pb: CVPixelBuffer,
-                    quads: [GameQuad] = [], gpu: (MTLBuffer, Int)? = nil, skipMacUpscale: Bool = false) -> Bool {
+                    quads: [GameQuad] = [], gpu: (MTLBuffer, Int)? = nil, skipMacUpscale: Bool = false,
+                    onSourceRead: (() -> Void)? = nil, onComplete: ((Bool, Double) -> Void)? = nil) -> Bool {
         let fmt: MTLPixelFormat = isRGBA ? .rgba8Unorm : .bgra8Unorm
         let mode: MTLStorageMode = gpu != nil ? .private : .shared
         var qt: [(MTLTexture, GameQuad)] = []
@@ -400,7 +413,12 @@ final class Foveator {
             if gpu == nil { tx.replace(region: MTLRegionMake2D(0, 0, q.w, q.h), mipmapLevel: 0, withBytes: q.pixels, bytesPerRow: q.w * 4) }
             qt.append((tx, q))
         }
-        return warpCore(ew: ew, eh: eh, store: fmt, view: fmt, inMode: mode, rects: rects, into: pb, quads: qt, skipMacUpscale: skipMacUpscale) { cb, e, inT in
+        // Quad pixels share the slot and need the blit encoder below.
+        let eyes = quads.isEmpty ? gpu.flatMap { buffer, offset in
+            linearEyeViews(buffer, offset: offset, pitch: ew * 8, format: fmt, ew: ew, eh: eh)
+        } : nil
+        return warpCore(ew: ew, eh: eh, store: fmt, view: fmt, inMode: mode, rects: rects, into: pb, quads: qt,
+                        skipMacUpscale: skipMacUpscale, onFilled: onSourceRead, onComplete: onComplete, linearEyes: eyes) { cb, e, inT in
             guard let g = gpu else {
                 inT.replace(region: MTLRegionMake2D(0, 0, ew, eh), mipmapLevel: 0, withBytes: ptr + e * ew * 4, bytesPerRow: ew * 2 * 4)
                 return
@@ -421,6 +439,24 @@ final class Foveator {
         }
     }
     private var quadTex: [MTLTexture?] = Array(repeating: nil, count: 8)
+    // Shared-memory pixels are tightly packed. Neptune textures can have
+    // padded rows, so preserve the original pitch for both eye views.
+    private func linearEyeViews(_ buffer: MTLBuffer, offset: Int, pitch: Int, format: MTLPixelFormat,
+                                ew: Int, eh: Int) -> [MTLTexture]? {
+        guard buffer.storageMode == .shared, format == .rgba8Unorm || format == .bgra8Unorm,
+              ew > 0, eh > 0, ew <= 2560, eh <= 2560, pitch >= ew * 8,
+              offset + (eh - 1) * pitch + ew * 8 <= buffer.length else { return nil }
+        let alignment = dev.minimumLinearTextureAlignment(for: format)
+        guard offset.isMultiple(of: alignment), pitch.isMultiple(of: alignment),
+              (ew * 4).isMultiple(of: alignment) else { return nil }
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: ew, height: eh, mipmapped: false)
+        td.storageMode = .shared
+        td.usage = .shaderRead
+        guard let left = buffer.makeTexture(descriptor: td, offset: offset, bytesPerRow: pitch),
+              let right = buffer.makeTexture(descriptor: td, offset: offset + ew * 4, bytesPerRow: pitch) else { return nil }
+        return [left, right]
+    }
+
     /// Lo mismo, con el cuadro ya en la GPU (copia directa: una textura compartida con el juego, los dos ojos lado a lado)
     /// onSourceRead: se llama cuando la GPU terminó de copiar src (el juego ya puede volver a usar su textura)
     /// onComplete: si se provee, evita esperar sincrónicamente en la CPU (cb.waitUntilCompleted) y entrega el resultado cuando termina la GPU.
@@ -496,8 +532,13 @@ final class Foveator {
             tx.replace(region: MTLRegionMake2D(0, 0, q.w, q.h), mipmapLevel: 0, withBytes: q.pixels, bytesPerRow: q.w * 4)
             qt.append((tx, q))
         }
+        // Foveation and cropped views can also read the original eye planes.
+        // The compositor still applies the viewport, recording and mip passes.
+        let eyes = isNv12 && quads.isEmpty && src.usage.contains(.shaderRead) ? src.buffer.flatMap {
+            linearEyeViews($0, offset: src.bufferOffset, pitch: src.bufferBytesPerRow, format: src.pixelFormat, ew: ew, eh: eh)
+        } : nil
         return warpCore(ew: ew, eh: eh, store: src.pixelFormat, view: view, inMode: .private, rects: rects, into: pb, quads: qt,
-                        skipMacUpscale: skipMacUpscale, onFilled: onSourceRead, onComplete: onComplete) { cb, e, inT in
+                        skipMacUpscale: skipMacUpscale, onFilled: onSourceRead, onComplete: onComplete, linearEyes: eyes) { cb, e, inT in
             guard let b = cb.makeBlitCommandEncoder() else { return }
             b.copy(from: src, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: e * ew, y: 0, z: 0), sourceSize: MTLSize(width: ew, height: eh, depth: 1),
                    to: inT, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
@@ -518,7 +559,7 @@ final class Foveator {
     }
     private func warpCore(ew: Int, eh: Int, store: MTLPixelFormat, view: MTLPixelFormat, inMode: MTLStorageMode, rects: [SIMD4<Float>], into pb: CVPixelBuffer,
                           quads: [(MTLTexture, GameQuad)] = [], skipMacUpscale: Bool = false, onFilled: (() -> Void)? = nil, onComplete: ((Bool, Double) -> Void)? = nil,
-                          fill: (MTLCommandBuffer, Int, MTLTexture) -> Void) -> Bool {
+                          linearEyes: [MTLTexture]? = nil, fill: (MTLCommandBuffer, Int, MTLTexture) -> Void) -> Bool {
         let fmt = view
         let outW = CVPixelBufferGetWidth(pb), outH = CVPixelBufferGetHeight(pb)
         let isNv12 = CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -551,19 +592,26 @@ final class Foveator {
             keepRefs = [c]
         }
 
-        // (la copia de cada ojo va en su propio buffer de comandos: al terminar, la imagen del juego queda libre
-        // antes de que termine el resto)
-        guard let cbFill = queue.makeCommandBuffer(), let cb = queue.makeCommandBuffer() else { fail("sin buffer de comandos"); return false }
+        // Blitted inputs can be released after the copy. Direct eye views
+        // share the game slot until the scaling command buffer completes.
+        guard let cb = queue.makeCommandBuffer(),
+              let cbFill = linearEyes == nil ? queue.makeCommandBuffer() : cb else { fail("sin buffer de comandos"); return false }
         var draw: [(MTLTexture, MTLViewport)] = []
         for e in 0..<2 {
             let r = rects[e]
             let tx = Int((r.x * Float(EYE)).rounded()), ty = Int((r.y * Float(SH)).rounded())
             let tw = max(16, Int((r.z * Float(EYE)).rounded())), th = max(16, Int((r.w * Float(SH)).rounded()))
-            guard let inStore = tex(ew, eh, store, store == view ? [.shaderRead] : [.shaderRead, .pixelFormatView], inMode, reuse: eyeIn[e]) else { fail("no se pudo crear la imagen del ojo"); return false }
-            eyeIn[e] = inStore
-            fill(cbFill, e, inStore)
-            if store != view && (eyeView[e] == nil || eyeView[e]?.parent !== inStore) { eyeView[e] = inStore.makeTextureView(pixelFormat: view) }
-            guard let inT = store == view ? inStore : eyeView[e] else { fail("no se pudo leer la imagen del ojo"); return false }
+            let inT: MTLTexture
+            if let linearEyes {
+                inT = linearEyes[e]
+            } else {
+                guard let inStore = tex(ew, eh, store, store == view ? [.shaderRead] : [.shaderRead, .pixelFormatView], inMode, reuse: eyeIn[e]) else { fail("no se pudo crear la imagen del ojo"); return false }
+                eyeIn[e] = inStore
+                fill(cbFill, e, inStore)
+                if store != view && (eyeView[e] == nil || eyeView[e]?.parent !== inStore) { eyeView[e] = inStore.makeTextureView(pixelFormat: view) }
+                guard let input = store == view ? inStore : eyeView[e] else { fail("no se pudo leer la imagen del ojo"); return false }
+                inT = input
+            }
             var use: MTLTexture = inT
             // Más chico de lo que va en pantalla: MetalFX lo agranda (a menos que se escale en el visor con SGSR)
             if !skipMacUpscale, tw > ew + 8 || th > eh + 8, let sc = scaler(ew, eh, tw, th, fmt),
@@ -580,7 +628,7 @@ final class Foveator {
             draw.append((use, MTLViewport(originX: Double(e * EYE + tx), originY: Double(ty), width: Double(tw), height: Double(th), znear: 0, zfar: 1)))
         }
         if let onFilled { cbFill.addCompletedHandler { _ in onFilled() } }
-        cbFill.commit()   // (antes que cb: la GPU los hace en ese orden)
+        if linearEyes == nil { cbFill.commit() }
 
         if directEyesNv12, let ty = dstY, let tuv = dstUV {
             // Single compute pass: eyeL + eyeR -> Rec.709 video-range NV12 directly (zero intermediate BGRA texture, zero VideoToolbox conversion!)
@@ -655,14 +703,15 @@ final class Foveator {
                 }
             }
         }
-        let pathDesc = directEyesNv12 ? " (NV12 directo en GPU, sin copia BGRA)" : isNv12 ? " (NV12 en GPU)" : directToDst ? " (directo sin copia intermedia)" : ""
+        let pathDesc = linearEyes != nil ? " (ojos en memoria compartida, sin blit)" : directEyesNv12 ? " (NV12 directo en GPU, sin copia BGRA)" : isNv12 ? " (NV12 en GPU)" : directToDst ? " (directo sin copia intermedia)" : ""
         if let onComplete {
             // Retain CVMetalTextures until GPU finishes writing output, then hand off asynchronously to VideoToolbox
-            let fillRef = cbFill
+            let fillRef = linearEyes == nil ? cbFill : nil
             cb.addCompletedHandler { [weak self] doneCb in
                 withExtendedLifetime(keepRefs) { }
+                let start = fillRef?.gpuStartTime ?? doneCb.gpuStartTime
                 let gpuMs = doneCb.gpuEndTime > doneCb.gpuStartTime
-                    ? (doneCb.gpuEndTime - min(doneCb.gpuStartTime, fillRef.gpuStartTime > 0 ? fillRef.gpuStartTime : doneCb.gpuStartTime)) * 1000 : 0
+                    ? (doneCb.gpuEndTime - (start > 0 ? min(start, doneCb.gpuStartTime) : doneCb.gpuStartTime)) * 1000 : 0
                 if let self {
                     self.lastGpuMs = gpuMs
                     if doneCb.status == .error {
@@ -697,12 +746,25 @@ final class Foveator {
         if why != lastFail || failCount % 300 == 1 { lastFail = why; print("[juego] ERROR armando la imagen del juego: \(why) (\(failCount) veces)") }
     }
 }
+// The socket can close or renegotiate while a Metal completion still
+// owns a slot. Keep its state word mapped through the final release.
+final class FrameMapping {
+    let base: UnsafeMutableRawPointer
+    let length: Int
+    init(_ base: UnsafeMutableRawPointer, length: Int) { self.base = base; self.length = length }
+    deinit { munmap(base, length) }
+}
+
 /// Libera una sola vez un lugar de la memoria compartida (lo puede pedir la GPU al terminar de copiar, o el hilo que
 /// recibe el cuadro)
 final class SlotRelease {
     private let state: UnsafeMutablePointer<Int32>, lock = NSLock()
     private var done = false
-    init(_ state: UnsafeMutablePointer<Int32>) { self.state = state }
+    private let mapping: FrameMapping
+    init(_ state: UnsafeMutablePointer<Int32>, mapping: FrameMapping) {
+        self.state = state
+        self.mapping = mapping
+    }
     func fire() {
         lock.lock(); defer { lock.unlock() }
         if done { return }
@@ -1176,40 +1238,34 @@ final class RSCodec {
         invTable[(k + r) ^ c]
     }
 
-    /// Computes `m` parity shards of length `shardLen` from `payload` split into `k` shards.
-    func encodeParity(payload: UnsafePointer<UInt8>, totalLen: Int, k: Int, m: Int, shardLen: Int) -> [[UInt8]] {
-        guard k > 0, m > 0, k + m <= 255, shardLen > 0 else { return [] }
-        var parity = [[UInt8]](repeating: [UInt8](repeating: 0, count: shardLen), count: m)
+    /// Generate one recovery packet into the sender's reusable padding buffer.
+    func encodeParityShard(payload: UnsafePointer<UInt8>, totalLen: Int, k: Int, row r: Int,
+                           shardLen: Int, into dst: UnsafeMutablePointer<UInt8>) {
+        memset(dst, 0, shardLen)
         mulTable.withUnsafeBufferPointer { tblPtr in
             let tbl = tblPtr.baseAddress!
-            for r in 0..<m {
-                parity[r].withUnsafeMutableBufferPointer { dstBuf in
-                    let dst = dstBuf.baseAddress!
-                    for c in 0..<k {
-                        let off = c * shardLen
-                        if off >= totalLen { break }
-                        let copyLen = min(shardLen, totalLen - off)
-                        let coeff = Int(cauchyCoeff(k: k, row: r, col: c))
-                        if coeff == 0 { continue }
-                        let row = tbl + (coeff << 8)
-                        let src = payload + off
-                        var i = 0
-                        while i + 4 <= copyLen {
-                            dst[i]     ^= row[Int(src[i])]
-                            dst[i + 1] ^= row[Int(src[i + 1])]
-                            dst[i + 2] ^= row[Int(src[i + 2])]
-                            dst[i + 3] ^= row[Int(src[i + 3])]
-                            i += 4
-                        }
-                        while i < copyLen {
-                            dst[i] ^= row[Int(src[i])]
-                            i += 1
-                        }
-                    }
+            for c in 0..<k {
+                let off = c * shardLen
+                if off >= totalLen { break }
+                let copyLen = min(shardLen, totalLen - off)
+                let coeff = Int(cauchyCoeff(k: k, row: r, col: c))
+                if coeff == 0 { continue }
+                let row = tbl + (coeff << 8)
+                let src = payload + off
+                var i = 0
+                while i + 4 <= copyLen {
+                    dst[i]     ^= row[Int(src[i])]
+                    dst[i + 1] ^= row[Int(src[i + 1])]
+                    dst[i + 2] ^= row[Int(src[i + 2])]
+                    dst[i + 3] ^= row[Int(src[i + 3])]
+                    i += 4
+                }
+                while i < copyLen {
+                    dst[i] ^= row[Int(src[i])]
+                    i += 1
                 }
             }
         }
-        return parity
     }
 }
 
@@ -2587,11 +2643,10 @@ final class GameLink {
         var buf = [UInt8](repeating: 0, count: 16 << 20)
         var hdr = [UInt8](repeating: 0, count: 4)
         // Memoria compartida con el runtime (archivo mapeado): los cuadros no pasan por la red
-        var shm: UnsafeMutableRawPointer? = nil
-        var shmLen = 0, shmSlot = 0
+        var mapping: FrameMapping?
+        var shmSlot = 0
         var shmBuf: MTLBuffer? = nil   // (la misma memoria compartida, vista por la GPU)
         var gpuTex: [MTLTexture] = []   // copia directa: las texturas compartidas del juego (una por lugar)
-        defer { if let m = shm { munmap(m, shmLen) } }
         while true {
             setStage("leyendo cabecera")
             guard hdr.withUnsafeMutableBytes({ readExact(fd, $0.baseAddress!, 4) }) else { return }
@@ -2626,7 +2681,8 @@ final class GameLink {
                 let slot = Int(buf[5]) << 24 | Int(buf[6]) << 16 | Int(buf[7]) << 8 | Int(buf[8])
                 let rawPath = String(decoding: buf[9..<n], as: UTF8.self)
                 shmBuf = nil
-                if let m = shm { munmap(m, shmLen); shm = nil }
+                mapping = nil
+                gpuTex.removeAll()
                 var path = rawPath
                 var f = open(path, O_RDWR)
                 if f < 0, rawPath.hasPrefix("/home/user/prefix/"),
@@ -2645,9 +2701,11 @@ final class GameLink {
                 guard let mm = m, mm != MAP_FAILED else { print("[juego] Memoria compartida: mmap falló"); break }
                 let h = mm.assumingMemoryBound(to: UInt32.self)
                 if h[0] == 0x31535256 && h[1] == nonce {
-                    shm = mm; shmLen = total; shmSlot = slot
+                    let region = FrameMapping(mm, length: total)
+                    mapping = region; shmSlot = slot
                     let page = Int(getpagesize()), rounded = (total + page - 1) / page * page
-                    shmBuf = Foveator.shared?.dev.makeBuffer(bytesNoCopy: mm, length: rounded, options: .storageModeShared, deallocator: nil)
+                    shmBuf = Foveator.shared?.dev.makeBuffer(bytesNoCopy: mm, length: rounded, options: .storageModeShared,
+                        deallocator: { [region] _, _ in withExtendedLifetime(region) {} })
                     print("[juego] Memoria compartida \(shmBuf != nil ? "también vista por la GPU (sin copias en la Mac)" : "solo por el procesador")")
                     OSMemoryBarrier()
                     h[7] = 0x33564F50   // reserved[2] «POV3»: sé dibujar los paneles flotantes del juego (tipos 12 y 13)
@@ -2660,7 +2718,8 @@ final class GameLink {
                 }
             case 6, 12:
                 // Cuadro listo en la memoria compartida (12: con paneles flotantes después de la imagen)
-                guard n >= (buf[0] == 12 ? 12 : 10), let m = shm else { break }
+                guard n >= (buf[0] == 12 ? 12 : 11), let mapping else { break }
+                let m = mapping.base
                 let slot = Int(buf[1])
                 guard slot < 3 else { break }
                 let state = (m + 32 + slot * 4).assumingMemoryBound(to: Int32.self)
@@ -2672,17 +2731,26 @@ final class GameLink {
                     setStage("esperando turno")
                     frameLock.lock()
                     setStage("procesando imagen")
-                    let base = UnsafeRawPointer(m + 64 + slot * shmSlot)
+                    defer { frameLock.unlock() }
+                    let offset = 64 + slot * shmSlot
+                    let base = UnsafeRawPointer(m + offset)
                     let quads = readQuads(base, slot: slot, slotSize: shmSlot, from: ew * 2 * eh * 4, count: nq)
+                    // The monitor needs CPU access. Otherwise let Metal release
+                    // the slot without blocking the image socket on GPU work.
+                    if let shmBuf, !Vigia.shared.on {
+                        let free = SlotRelease(state, mapping: mapping)
+                        let source = GPUFrame.pixels(shmBuf, offset, buf[6] == 1)
+                        if !handleGPUFrame(source, poseId: poseId, ew: ew, eh: eh, quads: quads, release: free.fire) { free.fire() }
+                        break
+                    }
                     handlePixels(base, poseId: poseId, isRGBA: buf[6] == 1, ew: ew, eh: eh, quads: quads,
-                                 gpu: shmBuf.map { ($0, 64 + slot * shmSlot) })
-                    frameLock.unlock()
+                                 gpu: shmBuf.map { ($0, offset) })
                 }
                 OSMemoryBarrier()
                 state.pointee = 0   // lugar libre para el próximo cuadro
             case 10:
                 // Copia directa: el juego comparte sus texturas (generación, ancho y alto de un ojo, formato, 3 nombres)
-                guard n >= 10 + 3 * 56, let m = shm else { break }   // [10][gen 4][ancho 2][alto 2][formato][3 nombres de 56]
+                guard n >= 10 + 3 * 56, let m = mapping?.base else { break }   // [10][gen 4][ancho 2][alto 2][formato][3 nombres de 56]
                 let h = m.assumingMemoryBound(to: UInt32.self)
                 let gen = UInt32(buf[1]) << 24 | UInt32(buf[2]) << 16 | UInt32(buf[3]) << 8 | UInt32(buf[4])
                 let ew = Int(buf[5]) << 8 | Int(buf[6]), eh = Int(buf[7]) << 8 | Int(buf[8])
@@ -2705,7 +2773,8 @@ final class GameLink {
                                      : "[juego] Copia directa activa: el cuadro del juego no sale de la GPU (\(ew)x\(eh) por ojo, \(list[0].pixelFormat.rawValue))")
             case 11, 13:
                 // Cuadro listo en una textura compartida (13: con paneles flotantes al principio de su lugar en la memoria)
-                guard n >= (buf[0] == 13 ? 12 : 10), let m = shm else { break }
+                guard n >= (buf[0] == 13 ? 12 : 11), let mapping else { break }
+                let m = mapping.base
                 let slot = Int(buf[1])
                 guard slot < 3 else { break }
                 let state = (m + 32 + slot * 4).assumingMemoryBound(to: Int32.self)
@@ -2719,8 +2788,8 @@ final class GameLink {
                     let quads = buf[0] == 13 ? readQuads(UnsafeRawPointer(m + 64 + slot * shmSlot), slot: slot, slotSize: shmSlot, from: 0, count: Int(buf[11])) : []
                     // (el lugar se libera apenas la GPU copió la imagen, así el juego no tiene que descartar cuadros
                     // mientras se termina de armar este)
-                    let free = SlotRelease(state)
-                    let scheduled = handleTexture(gpuTex[slot], poseId: poseId, ew: ew, eh: eh, quads: quads, release: free.fire)
+                    let free = SlotRelease(state, mapping: mapping)
+                    let scheduled = handleGPUFrame(.texture(gpuTex[slot]), poseId: poseId, ew: ew, eh: eh, quads: quads, release: free.fire)
                     frameLock.unlock()
                     if !scheduled { free.fire() }   // (solo si no se llegó a encolar en la GPU; si se encoló, cbFill lo libera al terminar la copia)
                 } else {
@@ -2851,9 +2920,14 @@ final class GameLink {
         }
         return quads
     }
-    @discardableResult
-    private func handleTexture(_ tex: MTLTexture, poseId: UInt32, ew: Int, eh: Int, quads: [Foveator.GameQuad] = [], release: (() -> Void)? = nil) -> Bool {
+    private enum GPUFrame {
+        case texture(MTLTexture)
+        case pixels(MTLBuffer, Int, Bool)
+    }
+    private func handleGPUFrame(_ source: GPUFrame, poseId: UInt32, ew: Int, eh: Int, quads: [Foveator.GameQuad],
+                                release: @escaping () -> Void) -> Bool {
         guard ew > 0, eh > 0, let fv = Foveator.shared else { return false }
+        if case let .texture(tex) = source, ew * 2 > tex.width || eh > tex.height { return false }
         frames += 1
         if frames == 1 { print("[juego] Primer cuadro recibido: \(ew)x\(eh) por ojo, copia directa en la GPU · se manda \(W)x\(H)") }
         shared.markGameFrame()
@@ -2866,13 +2940,23 @@ final class GameLink {
         if po == nil { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &po) }
         guard let pb = po else { shared.endFrame(); return false }
         let fn = shared.nextFrameNo(), key = shared.takeKey(), enc = encoder, sh = shared, eq = encodeQueue
-        let ok = fv.warpTexture(tex, ew: ew, eh: eh, rects: eyeRects(), into: pb, quads: quads, skipMacUpscale: useHeadsetUpscale, onSourceRead: release) { [weak self] gpuOk, gpuMs in
+        let complete: (Bool, Double) -> Void = { [weak self] gpuOk, gpuMs in
             guard gpuOk else { sh.endFrame(); return }
             Perf.shared.addMac(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
             if gpuMs > 0 { Perf.shared.addMacGpu(gpuMs) }
             self?.hold(pb, poseId, sgsr: useHeadsetUpscale)
             if !FOVEA.on && VRRecorder.shared.isRecording { VRRecorder.shared.submitPixelBuffer(pb) }
             eq.async { enc.encode(pb, frameNo: fn, poseId: poseId, forceKey: key, start: start, headsetSgsr: useHeadsetUpscale) }
+        }
+        let ok: Bool
+        switch source {
+        case let .texture(tex):
+            ok = fv.warpTexture(tex, ew: ew, eh: eh, rects: eyeRects(), into: pb, quads: quads,
+                                skipMacUpscale: useHeadsetUpscale, onSourceRead: release, onComplete: complete)
+        case let .pixels(buffer, offset, rgba):
+            ok = fv.warpPixels(buffer.contents() + offset, ew: ew, eh: eh, isRGBA: rgba, rects: eyeRects(), into: pb,
+                               quads: quads, gpu: (buffer, offset), skipMacUpscale: useHeadsetUpscale,
+                               onSourceRead: release, onComplete: complete)
         }
         if !ok { sh.endFrame() }
         return ok
@@ -5833,10 +5917,6 @@ final class NativeLink {
         let flags: UInt8 = (isKey ? 1 : 0) | (isLtrRefresh ? 2 : 0)
 
         udpSendQueue.async {
-            let parityShards: [[UInt8]] = annexB.withUnsafeBytes { raw in
-                guard m > 0, let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return [] }
-                return RSCodec.shared.encodeParity(payload: base, totalLen: totalBytes, k: k, m: m, shardLen: shardLen)
-            }
             var hdr = [UInt8](repeating: 0, count: 32)
             hdr[0] = 0x51; hdr[1] = 0x56; hdr[2] = 0x46; hdr[3] = 0x31 // 'QVF1'
             hdr[4]  = UInt8((seq >> 24) & 0xFF);        hdr[5]  = UInt8((seq >> 16) & 0xFF)
@@ -5854,13 +5934,13 @@ final class NativeLink {
 
             var dest = peerCopy
             let totalShards = k + m
-            var zeroPad = [UInt8](repeating: 0, count: max(1, shardLen))
+            var scratch = [UInt8](repeating: 0, count: shardLen)
             annexB.withUnsafeBytes { raw in
                 guard let srcBase = raw.baseAddress else { return }
                 hdr.withUnsafeMutableBytes { hdrRaw in
                     let hdrPtr = hdrRaw.baseAddress!
                     let hdrBytes = hdrPtr.assumingMemoryBound(to: UInt8.self)
-                    zeroPad.withUnsafeMutableBytes { padRaw in
+                    scratch.withUnsafeMutableBytes { padRaw in
                         let padPtr = padRaw.baseAddress!
                         withUnsafeMutablePointer(to: &dest) { dp in
                             var iov = [iovec(), iovec(), iovec()]
@@ -5892,14 +5972,16 @@ final class NativeLink {
                                         }
                                     }
                                 } else {
-                                    let pIdx = idx - k
-                                    parityShards[pIdx].withUnsafeBytes { pr in
-                                        iov[1] = iovec(iov_base: UnsafeMutableRawPointer(mutating: pr.baseAddress!), iov_len: shardLen)
-                                        iov.withUnsafeMutableBufferPointer { ib in
-                                            mh.msg_iov = ib.baseAddress
-                                            mh.msg_iovlen = 2
-                                            _ = sendmsg(sock, &mh, 0)
-                                        }
+                                    // VRmin can decode as soon as k packets arrive. Send all
+                                    // data first, then compute and send each parity row in order.
+                                    RSCodec.shared.encodeParityShard(payload: srcBase.assumingMemoryBound(to: UInt8.self),
+                                        totalLen: totalBytes, k: k, row: idx - k, shardLen: shardLen,
+                                        into: padPtr.assumingMemoryBound(to: UInt8.self))
+                                    iov[1] = iovec(iov_base: padPtr, iov_len: shardLen)
+                                    iov.withUnsafeMutableBufferPointer { ib in
+                                        mh.msg_iov = ib.baseAddress
+                                        mh.msg_iovlen = 2
+                                        _ = sendmsg(sock, &mh, 0)
                                     }
                                 }
                             }

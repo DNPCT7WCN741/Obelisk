@@ -4,6 +4,12 @@ import SwiftUI
 struct CustomGamesView: View {
     @Bindable var model: CustomGamesModel
     @State private var bar = StorefrontBarState()
+    @State private var gridWidth: CGFloat = 0
+    @State private var asking: GameAction?
+    @State private var pickingInstall: GameAction?
+    @State private var actionTitle = ""
+    @Environment(AppModel.self) private var appModel: AppModel?
+    @Environment(GamepadNavigator.self) private var gamepad: GamepadNavigator?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -57,44 +63,110 @@ struct CustomGamesView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, ObeliskStyle.contentPadding)
+        .onGamepadCommand(hints: .library(canAdd: true)) { command in
+            switch command {
+            case .confirm, .tertiary:
+                model.isAddingGame = true
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     private var gamesGrid: some View {
-        StorefrontScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Color.clear.frame(height: ObeliskStyle.titleBarHeight + 8)
+        let games = model.sortedGames
+        return ScrollViewReader { proxy in
+            StorefrontScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Color.clear.frame(height: ObeliskStyle.titleBarHeight + 8)
 
-                if model.sortedGames.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 32, weight: .light))
-                            .foregroundStyle(.secondary)
-                        Text(L10n.string("ui.library.no_games_found"))
-                            .font(.system(size: 18, weight: .semibold))
-                        Button(L10n.string("ui.search.clear")) {
-                            model.searchText = ""
+                    if games.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 32, weight: .light))
+                                .foregroundStyle(.secondary)
+                            Text(L10n.string("ui.library.no_games_found"))
+                                .font(.system(size: 18, weight: .semibold))
+                            Button(L10n.string("ui.search.clear")) {
+                                model.searchText = ""
+                            }
+                            .obeliskButtonStyle(.bordered)
                         }
-                        .obeliskButtonStyle(.bordered)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 240)
-                } else {
-                    LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 18) {
-                        ForEach(model.sortedGames) { game in
-                            gameCard(game)
+                        .frame(maxWidth: .infinity, minHeight: 240)
+                    } else {
+                        LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 18) {
+                            ForEach(games) { game in
+                                gameCard(game)
+                                    .id(AnyHashable(game.id))
+                            }
                         }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { gridWidth = $0 }
                     }
                 }
+                .padding(.horizontal, ObeliskStyle.contentPadding)
+                .padding(.bottom, 36)
             }
-            .padding(.horizontal, ObeliskStyle.contentPadding)
-            .padding(.bottom, 36)
+            .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 10 }) { _, under in
+                bar.showsBackdrop = under
+            }
+            .overlay(alignment: .top) {
+                topBar
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            .forceQuitConfirmation(actionTitle, for: asking ?? .none, asking: $asking)
+            .installDestinationPicker(actionTitle, picking: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+            .onGamepadCommand(hints: .library(canAdd: true)) { command in
+                handleGamepad(command, games: games, proxy: proxy)
+            }
         }
-        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 10 }) { _, under in
-            bar.showsBackdrop = under
+    }
+
+    private func handleGamepad(_ command: GamepadCommand, games: [CustomGame], proxy: ScrollViewProxy) -> Bool {
+        switch command {
+        case .move(let direction):
+            guard !games.isEmpty else { return false }
+            let current = games.firstIndex { AnyHashable($0.id) == gamepad?.focusedID }
+            let cols = GamepadGridMath.columns(containerWidth: gridWidth)
+            guard let next = GamepadGridMath.nextIndex(current: current, count: games.count,
+                                                       columns: cols, direction: direction) else {
+                return false
+            }
+            let targetID = AnyHashable(games[next].id)
+            gamepad?.focusedID = targetID
+            withAnimation(.easeOut(duration: 0.16)) {
+                proxy.scrollTo(targetID, anchor: .center)
+            }
+            return true
+        case .confirm:
+            guard !games.isEmpty else { return false }
+            let target = games.first { AnyHashable($0.id) == gamepad?.focusedID } ?? games[0]
+            gamepad?.focusedID = AnyHashable(target.id)
+            withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) {
+                model.selectedGame = target
+            }
+            return true
+        case .secondary:
+            guard !games.isEmpty else { return false }
+            let target = games.first { AnyHashable($0.id) == gamepad?.focusedID } ?? games[0]
+            gamepad?.focusedID = AnyHashable(target.id)
+            let action = model.gameAction(for: target, place: .library)
+            guard action.isAvailable else { return true }
+            actionTitle = target.title
+            action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+            return true
+        case .tertiary:
+            model.isAddingGame = true
+            return true
+        case .cancel:
+            if !model.searchText.isEmpty {
+                model.searchText = ""
+                return true
+            }
+            return false
+        default:
+            return false
         }
-        .overlay(alignment: .top) {
-            topBar
-        }
-        .ignoresSafeArea(.container, edges: .top)
     }
 
     private var topBar: some View {

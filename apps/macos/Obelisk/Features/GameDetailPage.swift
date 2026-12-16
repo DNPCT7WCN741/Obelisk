@@ -43,6 +43,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var diagnosedSessionId: String?
     /// Note shown when DLSS-to-MetalFX was automatically reverted after a rapid crash.
     @State private var dlssRevertedMessage: String?
+    @State private var asking: GameAction?
+    @State private var pickingInstall: GameAction?
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,6 +184,50 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         .onChange(of: inlineLaunchSettings?.settings?.vrMode) { _, mode in
             if let mode {
                 savedVRMode = mode
+            }
+        }
+        .forceQuitConfirmation(name, for: asking ?? .none, asking: $asking)
+        .installDestinationPicker(name, picking: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+        .onGamepadCommand(
+            priority: 10,
+            hints: .gameDetail(
+                hasVR: selectedWindowsReceipt != nil && (showsVRSwitch || savedVRMode != .off),
+                isCustom: false
+            )
+        ) { command in
+            switch command {
+            case .confirm:
+                if let action = installations.selectedAction, action.isAvailable {
+                    action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+                }
+                return true
+            case .secondary:
+                if let receipt = selectedWindowsReceipt,
+                   showsVRSwitch || savedVRMode != .off,
+                   installations.selectedAction?.isAvailable == true {
+                    applyVRSwitch(!willLaunchInVR, for: receipt)
+                    return true
+                }
+                return false
+            case .tertiary:
+                if selectedWindowsReceipt != nil {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                        detailTab = detailTab == .launchSettings ? .storefront : .launchSettings
+                    }
+                    return true
+                }
+                return false
+            case .cancel:
+                withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) {
+                    if appModel?.homeGame != nil {
+                        appModel?.closeHomeGame()
+                    } else {
+                        model.closeGame()
+                    }
+                }
+                return true
+            default:
+                return false
             }
         }
     }

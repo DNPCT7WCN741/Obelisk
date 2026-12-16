@@ -83,6 +83,8 @@ final class AppModel {
     let protonGe: OptionalProtonModel
     /// Virtual reality streaming renderer and SteamVR / OpenXR host controller.
     let vr: VRModel
+    /// Native macOS GameController menu & library navigation coordinator.
+    let gamepad = GamepadNavigator()
     /// The ways to support Obelisk, which it shows by itself once.
     let support: SupportModel
 
@@ -235,6 +237,21 @@ final class AppModel {
         downloads.isPresented = false
         guard let account = account(of: item), account.openGame(named: item.game) else { return }
         selection = account.tab
+    }
+
+    /// Ordered sidebar tabs matching `SidebarView`, used for controller LB/RB tab switching.
+    var sidebarTabs: [LibraryTab] {
+        [.home] + accounts.map(\.tab) + [.custom, .vr, .settings]
+    }
+
+    /// Moves to the next (`+1`) or previous (`-1`) sidebar tab cleanly.
+    func stepSidebarTab(by delta: Int) {
+        let tabs = sidebarTabs
+        guard !tabs.isEmpty else { return }
+        let currentIndex = tabs.firstIndex(of: selection) ?? 0
+        let nextIndex = (currentIndex + delta + tabs.count) % tabs.count
+        gamepad.focusedID = nil
+        show(tabs[nextIndex])
     }
 
     /// Shows the tab the sidebar picked at its first page: Home or the

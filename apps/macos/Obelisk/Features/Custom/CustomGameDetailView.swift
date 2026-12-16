@@ -7,6 +7,9 @@ struct CustomGameDetailView: View {
     @State private var showsBackdrop = false
     @State private var showsTitle = false
     @State private var cropTarget: ArtworkCropTarget?
+    @State private var asking: GameAction?
+    @State private var pickingInstall: GameAction?
+    @Environment(AppModel.self) private var appModel: AppModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -49,6 +52,34 @@ struct CustomGameDetailView: View {
             }
         }
         .ignoresSafeArea(.container, edges: .top)
+        .forceQuitConfirmation(currentGame.title, for: asking ?? .none, asking: $asking)
+        .installDestinationPicker(currentGame.title, picking: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+        .onGamepadCommand(priority: 10, hints: .gameDetail(hasVR: false, isCustom: true)) { command in
+            switch command {
+            case .confirm:
+                let action = model.gameAction(for: currentGame, place: .page)
+                if action.isAvailable {
+                    action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+                }
+                return true
+            case .secondary:
+                model.settingsGame = currentGame
+                return true
+            case .tertiary:
+                model.editingGame = currentGame
+                return true
+            case .cancel:
+                withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) {
+                    model.selectedGame = nil
+                    if appModel?.homeGame?.section == .custom {
+                        appModel?.homeGame = nil
+                    }
+                }
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     private var hero: some View {

@@ -5,6 +5,7 @@
   <h1>Obelisk FX</h1>
   <p>
     Play Windows PC &amp; PCVR games natively on Apple Silicon — no virtual machine required! <b>Obelisk FX</b> is a <b>VRChat-focused community fork</b> of <a href="https://github.com/Zagrios/Obelisk"><b>Zagrios/Obelisk</b></a> by <a href="https://github.com/SpecialOperations">@SpecialOperations</a>.<br>
+    <a href="#steam-workshop"><b>Steam Workshop is built in.</b></a> Browse mods and sync subscriptions from your Mac, including <i>Half-Life: Alyx</i> add-ons for PCVR.<br>
     Highlights include <b>MetalFX Spatial Upscaling</b>, <b>2× MetalFX Frame Generation</b>, <b>low-latency PCVR streaming</b> for <b>Meta Quest</b> (via VRmin) and <b>Apple Vision Pro / ALVR headsets</b> (with hand, eye, face &amp; SlimeVR full-body tracking), an <b>in-game Mac Desktop Overlay &amp; Wristwatch</b>, <b>built-in VR gameplay recording</b>, <b>in-game video &amp; livestream playback</b>, <b>Mic Voice Isolation</b>, <b>native macOS Full Screen</b>, <b>Unity VRChat SDK Build &amp; Test</b>, <b>custom games</b>, optional <b>Proton-GE &amp; Proton Experimental</b> engines, and <b>automatic updates</b>.
   </p>
   <p>
@@ -34,6 +35,7 @@
 
 ## Obelisk FX Features & Improvements
 
+- **[Steam Workshop](#steam-workshop)** — Find mods on a game's page and let Obelisk FX sync them before launch. A *Half-Life: Alyx* player [completed a full session of *Survival Waves* in VR](https://github.com/SpecialOperations/Obelisk/issues/4#issuecomment-7788811315) on an Apple silicon Mac.
 - **MetalFX Spatial Upscaling** (Linux engine): Toggle right under **Render resolution** in a game's **Launch Settings**. Render at 45%–75% resolution (50% sweet spot) for higher FPS and upscale sharply to native Retina pixels with Apple MetalFX. 
 - **2× MetalFX Frame Generation** (Linux engine, macOS 27+): Toggle right under **MetalFX Spatial**. Inserts interpolated midpoint frames for smoother motion on high-refresh displays and chains directly into MetalFX Spatial when both are enabled.
 - **Mic Voice Isolation & Echo Cancellation** (Linux engine): Toggle under **Audio** in a game's **Launch Settings** (off by default; recommended when using your device's speakers and built-in mic). Routes game playback and microphone capture through macOS's native `VoiceProcessingIO` unit to cancel speaker echo and suppress background noise (also unlocks macOS Control Center's **Voice Isolation** mic mode).
@@ -76,6 +78,7 @@
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [Features](#features)
+  - [Steam Workshop](#steam-workshop)
 - [Store support](#store-support)
 - [Custom games (Windows, Linux & Mac)](#custom-games-windows-linux--mac)
 - [Windows games](#windows-games)
@@ -157,6 +160,12 @@ Windows games play too. Obelisk sets everything up for you: no bottles to create
 
 <img src="assets/readme/downloads.jpg">
 
+### Steam Workshop
+
+Open a supported Steam game's page and select **Workshop** to see your existing subscriptions, search for mods, and manage subscriptions. Obelisk FX downloads new items and syncs updates before you launch the game. There’s no need to install the Windows Steam client or copy mod files by hand.
+
+**Half-Life: Alyx in VR** — [@0xdeadbad reported](https://github.com/SpecialOperations/Obelisk/issues/4#issuecomment-7788811315) that their Steam subscriptions appeared in the **Workshop** tab and their add-ons showed up under **Addons** in the game's main menu. They played a full session of *Survival Waves* without issues. Other add-ons may vary in compatibility.
+
 ### Cloud saves
 
 - Steam and Epic Games Cloud saves sync before a game starts and after it quits.
@@ -202,6 +211,7 @@ Add standalone Windows, Linux or Mac games, emulators, fan games, DRM-free relea
 | Windows games             |  ✅   |     ✅     | ✅  | ✅ (see [Known limitations](#known-limitations)) |   ✅   |
 | Linux executables         |  ❌   |     ❌     | ❌  |  ❌  |   ✅   |
 | PC Game Pass              |       |            |     |  ✅  |        |
+| Steam Workshop            |  ✅   |            |     |      |        |
 | Automatic updates         |  ✅   |     ✅     | ✅  |  ✅  |   ❌   |
 | Cloud saves               |  ✅   |     ✅     | ❌  |  ❌  |   ❌   |
 | Achievements              |  ✅   |     ✅     | ✅  |  ❌  |   ❌   |
@@ -275,7 +285,7 @@ Obelisk has no account of its own and does not track what you do in it. It talks
 
 - PCVR streaming (OpenXR, OpenComposite, and SteamVR via `driver_vrmin`) targets **Meta Quest** headsets via [VRmin](https://github.com/SpecialOperations/VRmin) and **Apple Vision Pro / ALVR-compatible headsets** via Obelisk FX's built-in **ALVR Bridge**; DisplayPort tethered PCVR HMDs (e.g., Valve Index, Bigscreen Beyond) are not supported.
 - Adding custom Windows and Linux games (`.exe` or ELF binaries) and Mac apps (`.app`) is supported via the **Custom** section.
-- Steam: Workshop content and beta branches are not available yet.
+- Steam beta branches are not available yet.
 - GOG: Cloud saves, friends and GOG Galaxy's online features are not available yet. Games only offered in GOG's older download format cannot be installed yet.
 - Xbox: this store is new, and many of its games do not start yet. Voile's Xbox runtime answers only part of what a game may ask of Xbox, so a game may stop at its first screen. Only the games the Microsoft Store packages for PC in its MSIXVC format appear: older Microsoft Store games, games in the newer MSIXVC2 format, and games that start through their publisher's own launcher, such as EA's or Ubisoft's, cannot be installed yet. Cloud saves, playtime, achievements in Obelisk and friends are not available yet. An edition that bundles games, such as a game with its expansions, appears as the games it bundles. With PC Game Pass or Game Pass Ultimate, the library lists every PC Game Pass game Obelisk can install; another subscription's games are those your account already claimed. A game you hold through a subscription plays for as long as the subscription includes it.
 - Games whose anti-cheat does not accept Wine or Linux do not run yet (see [Windows games](#windows-games)).

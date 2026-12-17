@@ -4,8 +4,7 @@
   <img src="assets/readme/icon.png" alt="Obelisk FX icon" width="200" height="200">
   <h1>Obelisk FX</h1>
   <p>
-    Play Windows PC &amp; PCVR games natively on Apple Silicon — no virtual machine required! <b>Obelisk FX</b> is a <b>VRChat-focused community fork</b> of <a href="https://github.com/Zagrios/Obelisk"><b>Zagrios/Obelisk</b></a> by <a href="https://github.com/SpecialOperations">@SpecialOperations</a>.<br>
-    <a href="#steam-workshop"><b>Steam Workshop is built in.</b></a> Browse mods and sync subscriptions from your Mac, including <i>Half-Life: Alyx</i> add-ons for PCVR.
+    Play Windows PC &amp; PCVR games natively on Apple Silicon — no virtual machine required! <b>Obelisk FX</b> is a <b>VRChat-focused community fork</b> of <a href="https://github.com/Zagrios/Obelisk"><b>Zagrios/Obelisk</b></a> by <a href="https://github.com/SpecialOperations">@SpecialOperations</a>.
   </p>
   <p>
     <a href="https://github.com/SpecialOperations/Obelisk/releases/latest"><b>Download Obelisk FX</b></a>
@@ -34,7 +33,7 @@
 
 ## Obelisk FX Features & Improvements
 
-- **[PCVR Streaming](#pcvr-streaming)** — **VRChat-ready** on Meta Quest, Apple Vision Pro, and other ALVR-compatible headsets. Stream from your Mac with an XSOverlay-inspired desktop overlay, a virtual wristwatch, and built-in gameplay recording. Use hand, eye, face, and SlimeVR full-body tracking with supported hardware.
+- **[PCVR Streaming](#pcvr-streaming)** — **VRChat-ready** on Meta Quest, Apple Vision Pro, and other ALVR-compatible headsets. Stream from your Mac with an XSOverlay-inspired desktop overlay, a virtual wristwatch, playspace drag, and built-in gameplay recording. Use hand, eye, face, and SlimeVR full-body tracking with supported hardware.
 - **[Steam Workshop](#steam-workshop)** — Find mods on a game's page and let Obelisk FX sync them before launch. A *Half-Life: Alyx* player [completed a full session of *Survival Waves* in VR](https://github.com/SpecialOperations/Obelisk/issues/4#issuecomment-7788811315) on an Apple silicon Mac.
 - **Multiple library folders** — Add folders on internal or external drives in **Settings**, then choose where to install each game.
 - **Controller navigation** — Browse your library, open game pages, and adjust **Launch Settings** with a connected gamepad.

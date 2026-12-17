@@ -640,25 +640,6 @@ struct VRView: View {
 
                 ObeliskCardDivider()
 
-                ObeliskRow(title: L10n.string("ui.vr.streaming.framegen")) {
-                    SymbolTile(name: "bolt.horizontal.fill", colors: TileColors.gold)
-                } detail: {
-                    Text(L10n.string("ui.vr.streaming.framegen_detail"))
-                } accessory: {
-                    GlassMenuPicker(
-                        title: L10n.string("ui.vr.streaming.framegen"),
-                        value: vr.frameGenMode.title,
-                        selection: Binding(get: { vr.frameGenMode }, set: { vr.frameGenMode = $0 }),
-                        identifier: "vr-framegen"
-                    ) {
-                        ForEach(VRFrameGenMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                }
-
-                ObeliskCardDivider()
-
                 ObeliskRow(title: L10n.string("ui.vr.streaming.audio")) {
                     SymbolTile(name: "speaker.wave.2.fill", colors: TileColors.green)
                 } detail: {
@@ -1057,7 +1038,7 @@ struct VRView: View {
                 ObeliskRow(title: "In-Game Overlay") {
                     SymbolTile(name: "rectangle.on.rectangle", colors: vr.overlayEnabled ? TileColors.blue : TileColors.graphite)
                 } detail: {
-                    Text("Use Layout Mode to arrange Mac windows in VR. Pin a window to keep it visible when you leave Layout Mode. Hold Left Menu for VRmin Quick Settings.")
+                    Text("Use Layout Mode to arrange Mac windows in VR. Pin a window to keep it visible when you leave Layout Mode. Double tap Y or use the wristwatch.")
                 } accessory: {
                     Toggle("In-Game Overlay",
                            isOn: Binding(get: { vr.overlayEnabled }, set: { vr.overlayEnabled = $0 }))
@@ -1509,6 +1490,25 @@ struct VRView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .pointerCursor()
+                }
+
+                ObeliskCardDivider()
+
+                ObeliskRow(title: L10n.string("ui.vr.streaming.framegen")) {
+                    SymbolTile(name: "bolt.horizontal.fill", colors: TileColors.gold)
+                } detail: {
+                    Text(L10n.string("ui.vr.streaming.framegen_detail"))
+                } accessory: {
+                    GlassMenuPicker(
+                        title: L10n.string("ui.vr.streaming.framegen"),
+                        value: vr.frameGenMode.title,
+                        selection: Binding(get: { vr.frameGenMode }, set: { vr.frameGenMode = $0 }),
+                        identifier: "vr-framegen"
+                    ) {
+                        ForEach(VRFrameGenMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
                 }
 
                 ObeliskCardDivider()

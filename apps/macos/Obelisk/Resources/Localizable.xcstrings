@@ -70229,49 +70229,49 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erzeugt Zwischenbilder direkt auf dem Quest (SpaceWarp) für flüssigere 90 Hz bei halber Mac-Framerate."
+            "value" : "(Fehlerhaft) Erzeugt Zwischenbilder direkt auf dem Quest (SpaceWarp) für flüssigere 90 Hz bei halber Mac-Framerate."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Synthesizes intermediate frames on the Quest (Auto Fill or SpaceWarp 45→90 Hz) so demanding games like VRChat stay fluid."
+            "value" : "(Buggy) Synthesizes intermediate frames on the Quest (Auto Fill or SpaceWarp 45→90 Hz) so demanding games like VRChat stay fluid."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Genera cuadros intermedios en el Quest (relleno automático o SpaceWarp 45→90 Hz) para mantener fluidos juegos exigentes como VRChat."
+            "value" : "(Inestable) Genera cuadros intermedios en el Quest (relleno automático o SpaceWarp 45→90 Hz) para mantener fluidos juegos exigentes como VRChat."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Génère des images intermédiaires sur le Quest (Remplissage auto ou SpaceWarp 45→90 Hz) pour fluidifier les jeux exigeants comme VRChat."
+            "value" : "(Instable) Génère des images intermédiaires sur le Quest (Remplissage auto ou SpaceWarp 45→90 Hz) pour fluidifier les jeux exigeants comme VRChat."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Genera fotogrammi intermedi sul Quest (Riempimento auto o SpaceWarp 45→90 Hz) per rendere fluidi giochi impegnativi come VRChat."
+            "value" : "(Instabile) Genera fotogrammi intermedi sul Quest (Riempimento auto o SpaceWarp 45→90 Hz) per rendere fluidi giochi impegnativi come VRChat."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quest側で中間フレームを生成（自動補間またはSpaceWarp 45→90 Hz）し、VRChatなどの重いゲームを滑らかに保ちます。"
+            "value" : "（不具合あり） Quest側で中間フレームを生成（自動補間またはSpaceWarp 45→90 Hz）し、VRChatなどの重いゲームを滑らかに保ちます。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gera quadros intermediários no Quest (Preenchimento automático ou SpaceWarp 45→90 Hz) para manter jogos pesados como VRChat fluidos."
+            "value" : "(Instável) Gera quadros intermediários no Quest (Preenchimento automático ou SpaceWarp 45→90 Hz) para manter jogos pesados como VRChat fluidos."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Quest 端合成中间帧（自动补帧或 SpaceWarp 45→90 Hz），让 VRChat 等高负载游戏更流畅。"
+            "value" : "（存在问题） 在 Quest 端合成中间帧（自动补帧或 SpaceWarp 45→90 Hz），让 VRChat 等高负载游戏更流畅。"
           }
         }
       }

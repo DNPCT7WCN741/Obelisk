@@ -248,6 +248,8 @@ pub fn launch_custom(
                     host_metal_hud: None,
                     host_metal_hud_log: None,
                     host_smart_pacing: None,
+                    vr_dxmt_msaa_discard: false,
+                    host_dxmt_msaa_discard: None,
                 },
             };
             wine_config.settings.capture_host_overrides();
@@ -385,6 +387,9 @@ pub fn launch_custom(
         if let Some(cap) = smart_cap {
             arguments.push("--frame-rate".to_owned());
             arguments.push(cap.to_string());
+        } else {
+            arguments.push("--frame-rate".to_owned());
+            arguments.push("0".to_owned());
         }
 
         for (k, v) in [
@@ -401,6 +406,9 @@ pub fn launch_custom(
         if smart_cap.is_some() {
             arguments.push("--env".to_owned());
             arguments.push("NPT_WSD_PACING=latch".to_owned());
+        } else {
+            arguments.push("--env".to_owned());
+            arguments.push("NPT_WSD_PACING=off".to_owned());
         }
 
         for (k, v) in &config.environment {

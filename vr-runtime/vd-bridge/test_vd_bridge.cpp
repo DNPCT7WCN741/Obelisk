@@ -257,6 +257,76 @@ std::vector<double> parse_json_array(std::string_view json, std::string_view key
 	return vals;
 }
 
+void test_face_packet()
+{
+	std::vector<uint8_t> raw(frame_data_face), packet;
+	auto set = [&](size_t i, float value) { memcpy(raw.data() + i, &value, 4); };
+	auto read = [&](size_t i) { float v; memcpy(&v, packet.data() + i, 4); return v; };
+	check(!build_face_packet(raw, packet), "no valid tracking");
+	raw[4632] = 1;
+	set(4648, 1.f);
+	set(4692, .75f);
+	raw[4700] = 1;
+	set(4704, .2f);
+	set(4708, std::numeric_limits<float>::quiet_NaN());
+	set(4980, .85f);
+	check(build_face_packet(raw, packet) && packet.size() == 324 && packet[0] == 12 &&
+	      packet[1] == 5 && packet[2] == 70 && packet[3] == 0, "VRmin face packet header");
+	check(read(16) == 1 && read(36) == .75f && read(44) == .2f && read(48) == 0 && read(320) == .85f,
+	      "gaze, confidence and expression offsets");
+	check(build_face_packet(std::span(raw).first(4700), packet) && packet.size() == 44 && packet[1] == 1 && packet[2] == 0,
+	      "eye-only packet has no stale expression data");
+	check(!build_face_packet(std::span(raw).first(4991), packet) && packet.empty(), "discard truncated face state");
+	raw[4632] = 0;
+	check(build_face_packet(raw, packet) && packet[1] == 4, "face without gaze");
+	printf("[test] VD eyes and 70 face weights to VRmin packet: PASS\n");
+}
+
+void test_hand_skeleton()
+{
+	TrackingSample ts;
+	ts.head.tracked = true;
+	for (auto & c : ts.controller) c.tracked = controller_tracked | controller_hand_tracked;
+	auto raw = encode_tracking(ts, frame_data_hands);
+	for (int h = 0; h < 2; ++h)
+	{
+		raw[312 + h] = 1;
+		for (int j = 0; j < 26; ++j)
+		{
+			const float pose[] = {0, 0, 0.6f, 0.8f, h ? 0.2f : -0.2f, -0.3f, -0.01f * j};
+			std::memcpy(raw.data() + 316 + 1456*h + 56*j, pose, sizeof pose);
+		}
+	}
+	std::array<EyePose, 2> eyes{};
+	std::string json;
+	auto emit = [&] {
+		auto sample = decode_tracking(raw);
+		check(sample.has_value(), "decode VD hands");
+		build_pose_json(1, *sample, 0.064f, kDefaultFov, eyes, json, nullptr, 1.6f, true);
+	};
+	emit();
+	check(parse_json_array(json, "\"xr\":[").size() == 77, "controller layout preserved");
+	for (int h = 0; h < 2; ++h)
+	{
+		auto joints = parse_json_array(json, h ? "\"hj1\":[" : "\"hj0\":[");
+		check(joints.size() == 182, "26 joints per hand");
+		for (int j = 0; j < 26; ++j)
+		{
+			const double expected[] = {h ? 0.2 : -0.2, 1.3, -0.01*j, 0, 0, 0.6, 0.8};
+			for (int k = 0; k < 7; ++k)
+				check(std::abs(joints[7*j+k] - expected[k]) < 2e-5, "stage-space joint pose");
+		}
+	}
+	std::memset(raw.data() + 316 + 56*10, 0, 16);
+	emit();
+	check(json.find("\"hj0\"") == std::string::npos && parse_json_array(json, "\"hj1\":[").size() == 182,
+	      "invalid left joint does not disable right hand");
+	raw[fd_off::right_controller + 64] = controller_tracked;
+	emit();
+	check(json.find("\"hj") == std::string::npos, "physical controller takes priority");
+	printf("[test] VD hand skeletons: PASS\n");
+}
+
 void test_pose_json_and_annexb_bench()
 {
 	TrackingSample ts;
@@ -289,10 +359,48 @@ void test_pose_json_and_annexb_bench()
 	for (size_t i = 23; i < 50; ++i)
 		check(xr[i] == 0.0, "untracked left controller zeros");
 	check(xr[50] == 1.0, "right controller tracked");
-	for (size_t j = 0; j < 7; ++j)
-		check(std::abs(xr[51 + j] - xr[58 + j]) < 1e-9, "controller grip/aim 7-tuple match");
+	for (size_t j = 0; j < 3; ++j)
+		check(std::abs(xr[51 + j] - xr[58 + j]) < 1e-9, "controller grip/aim positions agree");
+	check(xr[54] == xr[61], "unknown profile keeps native orientation");
 	check(xr[65] == 1.0 and std::abs(xr[66] - (128.0 / 255.0)) < 2e-5, "trigger/grip");
 	check(xr[67] == -1.0 and xr[70] == 1.0 and xr[71] == 0.0 and xr[72] == 1.0, "thumb/buttons/touches");
+
+	// VD returns eye-relative input in some sessions. Keep the original eye
+	// metadata for the client and shift both hands exactly as far as the eyes.
+	TrackingSample local = ts;
+	local.head.position.y = 0.05f;
+	local.floor_height = -1.6f;
+	local.controller[1].position.y = -0.3f;
+	local.controller[1].orientation = {0, 0, 0, 1};
+	local.controller[0] = local.controller[1];
+	StageOrigin stage;
+	stage.observe(local);
+	build_pose_json(43, local, 0.064f, kDefaultFov, eyes, scratch, &cache, stage.lift, true);
+	auto lifted = parse_json_array(scratch, "\"xr\":[");
+	check(lifted.size() == 77 && std::abs(eyes[0].position.y - 0.05f) < 1e-5, "VD metadata retains original origin");
+	for (int i : {2, 13}) check(std::abs(lifted[i] - 1.65) < 2e-5, "eye stage height");
+	for (int i : {32, 59}) check(std::abs(lifted[i] - 1.3) < 2e-5, "hands follow the same floor");
+	for (int i : {27, 54})
+	{
+		check(std::abs(lifted[i] - 0.5) < 2e-5, "Touch grip relative to aim");
+		check(lifted[i+7] == 0 && lifted[i+10] == 1, "native aim preserved");
+	}
+	local.head.position.y = -0.8f;
+	local.floor_height = 0;
+	stage.observe(local);
+	check(stage.lift == 1.6f, "crouching preserves origin");
+	StageOrigin standing;
+	local.head.position.y = 1.6f;
+	local.floor_height = 1.6f;
+	standing.observe(local);
+	local.head.position.y = 0.2f;
+	standing.observe(local);
+	check(standing.lift == 0, "stage poses never double height on crouch");
+	StageOrigin invalid;
+	local.floor_height = std::numeric_limits<float>::quiet_NaN();
+	invalid.observe(local);
+	check(!invalid.resolved && invalid.lift == 0, "reject invalid floor");
+	printf("[test] VD floor, reprojection coordinates and Touch controller poses: PASS\n");
 
 	// Non-finite inputs must sanitize to 0 and FOV cache must update when FOV changes
 	TrackingSample nan_ts = ts;
@@ -629,7 +737,10 @@ void test_e2e_bridge(const char * bridge_path)
 	ts.head.position = {0.1f, 1.6f, -0.2f};
 	ts.controller[1].tracked = controller_tracked;
 	ts.input.trigger[1] = 255;
-	auto raw_ts = encode_tracking(ts, frame_data_base);
+	auto raw_ts = encode_tracking(ts, frame_data_face);
+	raw_ts[4700] = 1;
+	const float jaw = 0.625f;
+	memcpy(raw_ts.data() + 4704 + 4 * 24, &jaw, 4);
 	// Exercise --trace-desktop-input over FrameData[12..93] without disturbing tracking
 	raw_ts[12] = 0x01;
 	raw_ts[16] = 0x3f;
@@ -651,6 +762,8 @@ void test_e2e_bridge(const char * bridge_path)
 	check(pjson.starts_with("{\"type\":\"pose\",\"id\":1,\"views\":[") and pjson.find("\"xr\":[1,") != std::string::npos,
 	      "pose JSON matches zero-parse format");
 
+	check(recv_ipc(ipc_fd, ptag, pbody) && ptag == 0x10 && pbody.size() == 324 && pbody[0] == 12 &&
+	      pbody[1] == 4 && !memcmp(pbody.data() + 44 + 4 * 24, &jaw, 4), "VD tracking to VRmin IPC");
 	// Send OpenXR-style haptic ("amp"/"dur" ms) BEFORE video frame -> verify FrameMetadata.haptic[0]
 	{
 		std::string hjson = "{\"type\":\"haptic\",\"hand\":0,\"dur\":200.0,\"amp\":0.75,\"freq\":0.0}";
@@ -940,6 +1053,41 @@ void test_eaddrinuse_graceful(const char * bridge_path)
 	::unlink(acct.c_str());
 	check(WIFEXITED(st) and WEXITSTATUS(st) == 2, "EADDRINUSE exited cleanly with code 2 (non-aborting)");
 	printf("[test] EADDRINUSE graceful error reporting: PASS\n");
+}
+
+void test_stick_scroll()
+{
+	DesktopStickScroll scroll;
+	TrackingSample s;
+	s.input.thumb_y[0] = 1500;
+	check(scroll.pixels(s, 1000000000) == 0, "ignore idle stick drift");
+	s.input.thumb_y[0] = 32767;
+	const int up = scroll.pixels(s, 1010000000);
+	std::string js;
+	check(up == 5 && build_desktop_input_json(s.desktop, s.desktop, js, up) &&
+	      js == "{\"type\":\"vd_input\",\"scrollY\":5}", "scroll without pointer movement");
+	check(scroll.pixels(s, 1030000000) == 2*up, "held stick scrolls by elapsed time");
+	s.input.thumb_y[0] = 0;
+	s.input.thumb_y[1] = -32768;
+	check(scroll.pixels(s, 1040000000) == -up, "right stick scrolls down");
+	s.desktop.mouse.active = true;
+	s.desktop.mouse.scroll_y = -1;
+	check(scroll.pixels(s, 1050000000) == 0, "native wheel takes priority");
+	s.desktop.mouse.active = false;
+	check(scroll.pixels(s, 1060000000) == 0 &&
+	      build_desktop_input_json(s.desktop, s.desktop, js) && js.find("\"m\":[") != std::string::npos,
+	      "wheel-only input repeats without an active mouse");
+	s.desktop.mouse.scroll_y = 0;
+	s.input.thumb_y[1] = 0;
+	auto raw = encode_tracking(s);
+	raw[12] = 1;
+	raw[90] = 0xff;
+	raw[91] = 0x7f;
+	auto sample = decode_tracking(raw);
+	check(sample && scroll.pixels(*sample, 1070000000) == up, "gamepad axis with VD pointer");
+	sample->desktop.pointer[0].active = false;
+	check(scroll.pixels(*sample, 1080000000) == 0, "ordinary gamepad without pointer ignored");
+	printf("[test] VD stick scroll: PASS\n");
 }
 
 void test_desktop_wire_and_input()
@@ -1276,8 +1424,11 @@ int main(int argc, char ** argv)
 {
 	signal(SIGPIPE, SIG_IGN);
 	test_crypto_and_channel();
+	test_face_packet();
+	test_hand_skeleton();
 	test_pose_json_and_annexb_bench();
 	test_discovery_offers_and_accounts();
+	test_stick_scroll();
 	test_desktop_wire_and_input();
 	if (argc >= 2)
 	{

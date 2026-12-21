@@ -1536,6 +1536,7 @@ private:
 	std::atomic<bool> mic_on{true};
 	std::atomic<Source> active_source{Source::vr};
 	std::atomic<bool> reset_desktop_input{false};
+	bool touch_profile = false;
 	std::vector<MonitorFormat> desktop_monitors;
 	uint32_t desktop_fps = 60;
 	bool desktop_hevc = true;
@@ -2335,6 +2336,18 @@ private:
 				Settings chg;
 				if (not chg.parse(text))
 					return;
+				// Some clients select the source via settings instead of show_desktop.
+				// Run the full format/keyframe transition before merging the setting.
+				if (type == Msg::streamer_setting_changed)
+				{
+					auto src = chg.number(key_streaming_source);
+					if (src && (*src == int(Source::desktop) || *src == int(Source::vr)))
+					{
+						const Source target = *src == int(Source::vr) ? Source::vr : Source::desktop;
+						if (target != active_source.load(std::memory_order_acquire))
+							switch_source(target, "headset_setting");
+					}
+				}
 				std::lock_guard lk(m);
 				Settings & s = type == Msg::user_setting_changed ? user
 				             : type == Msg::mobile_setting_changed ? mobile
@@ -2507,6 +2520,9 @@ private:
 			became_ready = true;
 			int32_t hmd = int32_t(mobile.number(key_hmd_type).value_or(-1));
 			hmd_title = hmd_name(hmd);
+			const auto model = HmdType(hmd);
+			touch_profile = model == HmdType::quest2 || model == HmdType::quest_pro ||
+			                model == HmdType::quest3 || model == HmdType::quest3s;
 			ipd = std::clamp(float(mobile.number(key_ipd).value_or(default_ipd_m)), 0.04f, 0.09f);
 			fov = {from_fov_json(mobile.raw(key_fov_left)).value_or(kDefaultFov[0]),
 			       from_fov_json(mobile.raw(key_fov_right)).value_or(kDefaultFov[1])};
@@ -2611,7 +2627,13 @@ private:
 			std::vector<uint8_t> in, out(frame_data_face);
 			std::string pose_scratch, input_scratch;
 			FovJsonCache fov_cache;
+			StageOrigin stage;
+			std::vector<uint8_t> face_packet;
+			int64_t last_face_ns = 0;
+			uint8_t reported_tracking = 0;
+			uint8_t hand_status[2]{};
 			DesktopInputState prev_desktop_input{};
+			DesktopStickScroll stick_scroll;
 			constexpr size_t kDesktopOff = 12;
 			constexpr size_t kDesktopLen = fd_off::controller - kDesktopOff;
 			std::array<uint8_t, kDesktopLen> prev_fd_desktop{};
@@ -2684,32 +2706,74 @@ private:
 				if (not sample)
 					continue;
 
+				bool use_touch;
 				float cur_ipd = default_ipd_m;
 				std::array<FovRad, 2> cur_fov = kDefaultFov;
 				std::array<FovPort, 2> cur_fov_ports{};
 				{
 					std::lock_guard lk(m);
+					use_touch = touch_profile;
 					cur_ipd = ipd;
 					cur_fov = fov;
 					cur_fov_ports = fov_ports;
 				}
 				std::array<EyePose, 2> eye_poses{};
 				uint32_t next_id = pose_seq.load(std::memory_order_relaxed) + 1;
-				build_pose_json(next_id, *sample, cur_ipd, cur_fov, eye_poses, pose_scratch, &fov_cache);
+				if (!stage.resolved && active_source.load(std::memory_order_acquire) == Source::vr)
+				{
+					stage.observe(*sample);
+					if (stage.resolved)
+						fprintf(stderr, "[vd-bridge] stage: headY=%.3f floor=%.3f lift=%.3f m\n",
+								sample->head.position.y, sample->floor_height, stage.lift);
+				}
+				build_pose_json(next_id, *sample, cur_ipd, cur_fov, eye_poses, pose_scratch, &fov_cache, stage.lift,
+				                use_touch);
+				// Report each outcome once per hand per connection, without logging poses.
+				for (int h = 0; h < 2; ++h)
+				{
+					const auto count = sample->valid_joints[h];
+					if (!count && !(sample->controller[h].tracked & controller_hand_tracked)) continue;
+					const uint8_t outcome = count == TrackingSample::joint_count ? 1 : count ? 2 : 4;
+					if (hand_status[h] & outcome) continue;
+					hand_status[h] |= outcome;
+					fprintf(stderr, "[vd-bridge] %s hand: %u/26 consecutive valid joints, frame=%d bytes, skeleton=%s\n",
+					        h ? "right" : "left", unsigned(count), n, outcome == 1 ? "forwarded" : "unavailable");
+				}
 				record_pose(sample->frame_index, eye_poses, cur_fov_ports);
 				{
 					std::lock_guard slk(stats_mutex);
 					++stats_tracking_window;
 				}
 				ipc.send_frame(TAG_QUEST_MSG_OUT, {reinterpret_cast<const uint8_t *>(pose_scratch.data()), pose_scratch.size()});
+				if (active_source.load(std::memory_order_acquire) == Source::vr && is_connected.load(std::memory_order_acquire))
+				{
+					const int64_t now = now_ns();
+					if (now - last_face_ns >= 16'000'000 &&
+					    build_face_packet(std::span(out.data(), size_t(n)), face_packet))
+					{
+						last_face_ns = now;
+						ipc.send_frame(TAG_QUEST_MSG_OUT, face_packet);
+						if (face_packet[1] & ~reported_tracking)
+						{
+							reported_tracking |= face_packet[1];
+							fprintf(stderr, "[vd-bridge] Tracking received: eyes=%s face=%s\n",
+							        (reported_tracking & 3) ? "yes" : "no", (reported_tracking & 4) ? "yes" : "no");
+						}
+					}
+				}
 				if (reset_desktop_input.exchange(false, std::memory_order_acquire))
+				{
 					prev_desktop_input = {};
-				bool want_desktop_input = (active_source.load(std::memory_order_acquire) == Source::desktop) or
+					stick_scroll = {};
+				}
+				const bool desktop = active_source.load(std::memory_order_acquire) == Source::desktop;
+				bool want_desktop_input = desktop or
 				                          sample->desktop.pointer[0].overlay_active or
 				                          sample->desktop.pointer[1].overlay_active;
 				if (want_desktop_input)
 				{
-					if (build_desktop_input_json(sample->desktop, prev_desktop_input, input_scratch))
+					const int scroll = desktop ? stick_scroll.pixels(*sample, now_ns()) : 0;
+					if (build_desktop_input_json(sample->desktop, prev_desktop_input, input_scratch, scroll))
 					{
 						ipc.send_frame(TAG_QUEST_MSG_OUT,
 						               {reinterpret_cast<const uint8_t *>(input_scratch.data()), input_scratch.size()});

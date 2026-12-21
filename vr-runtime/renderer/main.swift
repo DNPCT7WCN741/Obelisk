@@ -4986,6 +4986,12 @@ final class GameLink {
     private var nv12Pool: CVPixelBufferPool?, nv12PoolW = 0, nv12PoolH = 0
     private let holdLock = NSLock()
     private var holdPB: CVPixelBuffer?, holdPose: UInt32 = 0, holdAt: UInt64 = 0, holdSgsr = false
+    // Repeating the last frame during loads also refreshes gameActive. Only holdAt
+    // advances when the game supplies a new frame to the encoder.
+    var lastCompletedFrame: UInt64 {
+        holdLock.lock(); defer { holdLock.unlock() }
+        return holdPB == nil ? 0 : holdAt
+    }
     private func hold(_ pb: CVPixelBuffer, _ pose: UInt32, sgsr: Bool = false) {
         holdLock.lock(); holdPB = pb; holdPose = pose; holdAt = DispatchTime.now().uptimeNanoseconds; holdSgsr = sgsr; holdLock.unlock()
     }
@@ -13983,6 +13989,9 @@ final class VDLink {
             if changed {
                 print("[vd] Source mode -> \(mode)")
             }
+            if let reason = obj["reason"] as? String, reason == "headset_setting" || reason == "show_desktop" {
+                if mode == "desktop" { onShowDesktop?() } else { onLaunchSteamVR?() }
+            }
             onSourceChange?(mode)
         case "desktop_prefs":
             let fps = (obj["fps"] as? NSNumber)?.intValue ?? 60
@@ -14493,7 +14502,9 @@ final class VDDesktopStreamer {
         q.async {
             self.targetHevc = hevc
             if self.running {
+                self.pushConfigLocked()
                 self.slots.forEach { $0.encoder.requestKey() }
+                self.startKeepaliveLocked()
                 return
             }
             if !CGPreflightScreenCaptureAccess() {
@@ -14614,7 +14625,12 @@ final class VDDesktopStreamer {
         t.setEventHandler { [weak self] in
             guard let self, self.running else { return }
             ticks += 1
-            if self.sentFrameCount >= 3 || ticks > 6 {
+            // The headset can still be rebuilding its decoder when the first
+            // desktop frames arrive. Replay a key even for a static display.
+            if ticks == 2 && self.sentFrameCount == 0 && CGPreflightScreenCaptureAccess() {
+                self.rebuildSlotsLocked()
+            }
+            if (ticks > 2 && self.sentFrameCount >= 3) || ticks > 6 {
                 self.keepaliveTimer?.cancel()
                 self.keepaliveTimer = nil
                 return
@@ -14658,6 +14674,7 @@ final class VDDesktopStreamer {
     }
 
     private func rebuildSlotsLocked() {
+        lastReportedSizes.removeAll()
         for sl in slots {
             sl.capture.stop()
             sl.encoder.invalidate()
@@ -14701,6 +14718,8 @@ final class VDDesktopInputInjector {
     private let q = DispatchQueue(label: "vd.input", qos: .userInteractive)
     private var axChecked = false
     private var pointerActive = [false, false]
+    private var lastPointerLocation: CGPoint?
+    private var reportedScroll = Set<String>()
     private var pointerBtns = [(false, false, false), (false, false, false)]
     private var mouseBtns = (l: false, m: false, r: false, x1: false, x2: false)
     private var heldKeys = Set<CGKeyCode>()
@@ -14775,6 +14794,8 @@ final class VDDesktopInputInjector {
                 CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp, mouseCursorPosition: loc, mouseButton: .center)?.post(tap: .cghidEventTap)
             }
             self.pointerActive = [false, false]
+            self.lastPointerLocation = nil
+            self.reportedScroll.removeAll()
             self.pointerBtns = [(false, false, false), (false, false, false)]
             self.mouseBtns = (false, false, false, false, false)
         }
@@ -14792,6 +14813,9 @@ final class VDDesktopInputInjector {
             }
             if let arr = obj["m"] as? [NSNumber], arr.count >= 10 {
                 self.applyMouse(arr: arr, union: union)
+            }
+            if let dy = obj["scrollY"] as? NSNumber, dy.int32Value != 0 {
+                self.postScroll(y: dy.int32Value, x: 0, pixels: true)
             }
             if let karr = obj["k"] as? [[NSNumber]] {
                 self.applyKeys(karr)
@@ -14815,6 +14839,19 @@ final class VDDesktopInputInjector {
         ev.post(tap: .cghidEventTap)
     }
 
+    private func postScroll(y: Int32, x: Int32, pixels: Bool, mouseLocation: CGPoint? = nil) {
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: pixels ? .pixel : .line,
+                                  wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) else { return }
+        // Target the same window as the latest laser move, even if the HID tap
+        // has not yet processed that move when this event is constructed.
+        if let point = mouseLocation ?? lastPointerLocation { event.location = point }
+        event.post(tap: .cghidEventTap)
+        let source = pixels ? "stick" : "wheel"
+        if reportedScroll.insert(source).inserted {
+            print("[vd-desktop] Posted \(source) scroll, accessibility=\(AXIsProcessTrusted())")
+        }
+    }
+
     private func applyPointer(idx: Int, arr: [NSNumber], union: CGRect) {
         let active = arr[0].intValue != 0
         let left = arr[2].intValue != 0
@@ -14823,6 +14860,7 @@ final class VDDesktopInputInjector {
         let pt = clampPoint(CGPoint(x: arr[5].doubleValue, y: arr[6].doubleValue), to: union)
         let prev = pointerBtns[idx]
         if active {
+            lastPointerLocation = pt
             if !left && !right && !mid {
                 postMouseEvent(.mouseMoved, pos: pt, button: .left)
             } else if prev.0 && left {
@@ -14854,6 +14892,7 @@ final class VDDesktopInputInjector {
             postMouseEvent(mid ? .otherMouseDown : .otherMouseUp, pos: pt, button: .center, buttonNumber: 2)
         }
         pointerActive[idx] = active
+        if !pointerActive.contains(true) { lastPointerLocation = nil }
         pointerBtns[idx] = (left, right, mid)
     }
 
@@ -14878,9 +14917,9 @@ final class VDDesktopInputInjector {
         if x1 != mouseBtns.x1 { postMouseEvent(x1 ? .otherMouseDown : .otherMouseUp, pos: pos, button: .center, buttonNumber: 3) }
         if x2 != mouseBtns.x2 { postMouseEvent(x2 ? .otherMouseDown : .otherMouseUp, pos: pos, button: .center, buttonNumber: 4) }
         mouseBtns = (l, m, r, x1, x2)
-        if active && (sy != 0 || sx != 0) {
-            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
-                    wheel1: Int32(sy * 3), wheel2: Int32(sx * 3), wheel3: 0)?.post(tap: .cghidEventTap)
+        if sy != 0 || sx != 0 {
+            postScroll(y: Int32(sy), x: Int32(sx), pixels: false,
+                       mouseLocation: active && (dx != 0 || dy != 0) ? pos : nil)
         }
     }
 
@@ -14939,6 +14978,8 @@ let vdStateLock = NSLock()
 var vdUserPinnedDesktop = false
 var vdActiveGameAppId: UInt64 = 0
 var vdWasGameRunning = false
+// Only reset the OpenXR image socket if a return to VR actually stalls.
+var vdResumeStarted: UInt64?
 
 func loadVDGamesList(running: Bool, activeAppId: UInt64) -> [[String: Any]] {
     var out: [[String: Any]] = []
@@ -15041,6 +15082,7 @@ vd.onDisconnect = {
     }
     vdStateLock.lock()
     vdUserPinnedDesktop = false
+    vdResumeStarted = nil
     vdStateLock.unlock()
 }
 vd.onRequestIDR = {
@@ -15055,16 +15097,19 @@ vd.onRequestDesktopIDR = {
     }
 }
 vd.onSourceChange = { mode in
+    let returning = mode == "vr" && game.hasConnectedClients
+    vdStateLock.lock()
+    vdResumeStarted = returning ? DispatchTime.now().uptimeNanoseconds : nil
+    vdStateLock.unlock()
     if mode == "vr" {
         vdDesktopInput.releaseAll()
         stopVDDesktopIfAvailable()
         Foveator.vdFoveationActive = !native.isConnected
         vdEncoder?.updateNegotiatedCodec(hevc: vd.negotiatedHevc)
         vdEncoder?.requestRecovery()
-        if game.hasConnectedClients {
-            game.sendLine(Data("{\"resetimg\":1}".utf8))
-            shared.requestKey()
-        }
+        // A source change needs a fresh stereo keyframe, not a new GPU
+        // connection. Closing the healthy socket also discards the frame ring.
+        shared.requestKey()
     } else {
         Foveator.vdFoveationActive = false
         startVDDesktopIfAvailable()
@@ -15127,6 +15172,7 @@ vd.onExitGame = { _ in
 game.onClientChange = { active in
     vdStateLock.lock()
     vdWasGameRunning = active
+    if !active { vdResumeStarted = nil }
     let pinned = vdUserPinnedDesktop
     let activeApp = vdActiveGameAppId
     if !active { vdUserPinnedDesktop = false; vdActiveGameAppId = 0 }
@@ -15230,6 +15276,17 @@ micTimer.setEventHandler {
     Foveator.vdFoveationActive = vd.isConnected && vd.isVRMode && !native.isConnected
     let gameNow = shared.gameActive || game.hasConnectedClients
     vdStateLock.lock()
+    var recoverVD = false
+    if let start = vdResumeStarted {
+        let completed = game.lastCompletedFrame
+        let now = DispatchTime.now().uptimeNanoseconds
+        if completed > start {
+            vdResumeStarted = nil
+        } else if now - start >= 2_000_000_000 {
+            vdResumeStarted = nil
+            recoverVD = true
+        }
+    }
     let prevGame = vdWasGameRunning
     if gameNow != prevGame {
         vdWasGameRunning = gameNow
@@ -15238,6 +15295,13 @@ micTimer.setEventHandler {
     let pinnedNow = vdUserPinnedDesktop
     let activeAppNow = vdActiveGameAppId
     vdStateLock.unlock()
+    if recoverVD && vd.isConnected && vd.isVRMode && game.hasConnectedClients &&
+        !native.isConnected && !alvr.isConnected && !link.isConnected {
+        print("[vd] No new game frame within 2s of resume. Requesting one image reconnect.")
+        game.sendLine(Data("{\"resetimg\":1}".utf8))
+        shared.requestKey()
+        vdEncoder?.requestRecovery()
+    }
     if gameNow != prevGame && vd.isConnected {
         vd.sendGamesList(loadVDGamesList(running: gameNow, activeAppId: activeAppNow))
         if gameNow && vd.isDesktopMode && !pinnedNow {
@@ -15294,7 +15358,11 @@ let timer = DispatchSource.makeTimerSource(flags: .strict, queue: renderQueue)
 timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / FPS), leeway: .microseconds(500))
 timer.setEventHandler {
     guard link.isConnected || native.isConnected || alvr.isConnected || vd.isConnected else { return }
-    if vd.isConnected && vd.isDesktopMode && !native.isConnected && !alvr.isConnected && !link.isConnected { return }
+    if vd.isConnected && !native.isConnected && !alvr.isConnected && !link.isConnected {
+        if vd.isDesktopMode { return }
+        // Do not let a brief frame gap replace a connected game with the VRmin room.
+        if game.hasConnectedClients && game.lastCompletedFrame != 0 { renderer.lobby?.setHidden(); return }
+    }
     // Ventana 2D del Quest: no hay visor que dibujar, solo la lista y el escritorio
     if native.isConnected, let l = renderer.lobby, l.mode2D || l.uiInHeadset {
         l.tick2D(gameActive: shared.gameActive)

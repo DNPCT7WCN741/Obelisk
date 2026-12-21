@@ -221,8 +221,12 @@ pub fn launch_custom(
                     },
                     compatibility: false,
                     executable: None,
+                    replace_only: None,
                     bootstrapper: None,
                     profile_arguments: Vec::new(),
+                    arguments_unless: Vec::new(),
+                    hide_avx: false,
+                    processes: None,
                     arguments: Vec::new(),
                     variables: config
                         .environment
@@ -491,7 +495,7 @@ pub fn launch_custom(
         }
     }
     wine::registry::disable_crash_dialog(&config.prefix);
-    wine::rosetta::cleanup_volume_drive_links(&config.prefix, working_dir);
+    wine::macos::cleanup_volume_drive_links(&config.prefix, working_dir);
 
     // Set up log file in <library>/Logs/Custom/<game_stem>.log
     let logs_dir = locations.library.join("Logs/Custom");

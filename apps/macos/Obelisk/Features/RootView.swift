@@ -19,6 +19,7 @@ struct RootView: View {
                 // carries over to another's.
                 case .account(let slot): AccountLibraryView(model: model, slot: slot).id(slot)
                 case .custom: CustomGamesView(model: model.custom)
+                case .other: OtherView(model: model.added)
                 case .vr: VRView(model: model)
                 case .settings: SettingsView(model: model)
                 }
@@ -54,7 +55,13 @@ struct RootView: View {
         .sheet(isPresented: Bindable(model.support).isPresented) {
             SupportSheet(model: model.support) { model.support.isPresented = false }
         }
-        .environment(model.estimates)
+        .sheet(item: Bindable(model.ratings).browsing, onDismiss: model.ratings.presentNext) { list in
+            RatingListSheet(ratings: model.ratings, list: list)
+        }
+        .sheet(item: Bindable(model.ratings).draft, onDismiss: model.ratings.presentNext) { draft in
+            CompatibilitySheet(ratings: model.ratings, draft: draft)
+        }
+        .environment(model.ratings)
         .environment(model)
         .environment(model.gamepad)
         .overlay(alignment: .bottom) {
@@ -142,7 +149,7 @@ private struct AccountLibraryView: View {
             if let account = model.gog[slot] { GogView(model: account) }
         case .xbox:
             if let account = model.xbox[slot] { XboxView(model: account) }
-        case .home, .settings, .custom, .vr:
+        case .home, .settings, .custom, .other, .vr:
             EmptyView()
         }
     }

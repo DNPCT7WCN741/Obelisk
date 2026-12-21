@@ -263,6 +263,8 @@ impl LibraryCache {
                 account_id,
                 product_id,
             } => (XBOX, account_id, product_id),
+            // The Added programs' catalog keeps their own launches.
+            GameIdentity::Added { .. } => return,
         };
         self.inner
             .record_launch(storefront, &account, &game, launch.at);
@@ -276,6 +278,7 @@ impl LibraryCache {
             GameAccount::Epic { account_id } => self.inner.forget(EPIC, &account_id),
             GameAccount::Gog { user_id } => self.inner.forget(GOG, &user_id),
             GameAccount::Xbox { xuid } => self.inner.forget(XBOX, &xuid),
+            GameAccount::Added => {}
         }
     }
 

@@ -1257,16 +1257,15 @@ fn ready_runs_storefront_prerequisites_in_the_linux_engine_and_records_successes
     fs::create_dir_all(config.runtime.join("windows")).unwrap();
     fs::create_dir_all(config.runtime.join("wine/lib/wine/x86_64-windows")).unwrap();
     for dll in DIRECT3D {
-        fs::write(config.runtime.join("windows").join(dll), "neptune").unwrap();
+        fs::write(config.runtime.join("windows").join(dll), pe()).unwrap();
     }
-    fs::write(
-        config
-            .runtime
-            .join("wine/lib/wine/x86_64-windows")
-            .join(NEPTUNE),
-        "nptunix",
-    )
-    .unwrap();
+    for dll in [NEPTUNE, "advapi32.dll", "cryptbase.dll"] {
+        fs::write(
+            config.runtime.join("wine/lib/wine/x86_64-windows").join(dll),
+            pe(),
+        )
+        .unwrap();
+    }
     // Pretend prefix is already initialized so ready() skips wineboot and runs prerequisites.
     fs::create_dir_all(config.prefix.join("drive_c/windows/system32")).unwrap();
     fs::write(config.prefix.join("system.reg"), "").unwrap();
@@ -1321,9 +1320,9 @@ fn ready_runs_storefront_prerequisites_in_the_linux_engine_and_records_successes
     assert!(logged.contains("cmd /c Z:\\opt\\game\\_CommonRedist\\vcredist\\2022\\Microsoft Visual C++ 2022 x64.cmd /dir Z:\\opt\\game\\data"), "{logged}");
     assert!(logged.contains("CX_HIDE_BUILTIN_VERSION_RESOURCES=1"), "{logged}");
     assert!(logged.contains("/opt/game/_CommonRedist/vcredist/2022/VC_redist.x64.exe /q /norestart"), "{logged}");
-    assert!(logged.contains(&format!("/opt/game={}", install.canonicalize().unwrap().display())), "{logged}");
+    assert!(logged.contains(&format!("/opt/game={}", install.display())), "{logged}");
     assert_eq!(
-        fs::read_to_string(config.prefix.join(crate::wine::rosetta::PREREQUISITES)).unwrap(),
+        fs::read_to_string(config.prefix.join(crate::wine::prerequisites::RECORD)).unwrap(),
         "openal\nvcredist"
     );
 
@@ -1681,12 +1680,13 @@ fn dxmt_msaa_discard_respects_vr_defaults_overrides_and_backend() {
         choices: vr_choices,
         default_engine: wine::Engine::Linux,
         default_graphics: [wine::Graphics::Dxmt; crate::launch_settings::ENGINES.len()],
+        arm64_available: false,
         minimum_voile: None,
     };
     let vr_inst = wine::Installation::new(
         &locations,
         crate::profile::Game::Steam { app_id: 438100 },
-        &install,
+        wine::Install::new(&install),
         vr_view.clone(),
     )
     .unwrap();
@@ -1707,7 +1707,7 @@ fn dxmt_msaa_discard_respects_vr_defaults_overrides_and_backend() {
     let vr_off_inst = wine::Installation::new(
         &locations,
         crate::profile::Game::Steam { app_id: 438100 },
-        &install,
+        wine::Install::new(&install),
         vr_view,
     )
     .unwrap();

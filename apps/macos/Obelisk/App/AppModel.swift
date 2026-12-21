@@ -19,6 +19,8 @@ final class AppModel {
     let gog: AccountList<GogModel>
     let xbox: AccountList<XboxModel>
     let custom: CustomGamesModel
+    /// The games and applications the player added, from no storefront.
+    let added: AddedProgramsModel
     /// The in-game overlay, over whichever storefront's game runs.
     let overlay: GameOverlayController
     /// Tells every Steam account's invitations while no game shows the overlay.
@@ -62,20 +64,9 @@ final class AppModel {
         }
     }
     static let automaticUpdatesKey = "obelisk.games.updateAutomatically"
-    /// Whether Obelisk reports each game's frame rate and how it ended to
-    /// getobelisk.app, which shows how games run on each Mac.
-    var sharesGamePerformance: Bool {
-        didSet {
-            defaults.set(sharesGamePerformance, forKey: Self.sharePerformanceKey)
-            performance.isEnabled = sharesGamePerformance
-        }
-    }
-    static let sharePerformanceKey = "obelisk.games.sharePerformance"
-    @ObservationIgnored let performance: PerformanceReports
+    let ratings: CompatibilityRatings
     /// Where the Mac's heat is noted while a game runs.
     @ObservationIgnored private let thermal: ThermalLog
-    /// How each game runs on this Mac's chip, as other players measured it.
-    let estimates: PerformanceEstimates
     /// Obelisk's own new versions.
     let updates: AppUpdates
     /// Opt-in status and offload controls for Proton Experimental and Proton-GE.
@@ -98,12 +89,12 @@ final class AppModel {
     /// every slot `epic` does not stand for: tests pass the ones they drive.
     init(directory: URL = AppIdentity.libraryDirectory, defaults: UserDefaults = .standard,
          defaultsDomain: String = Bundle.main.bundleIdentifier ?? AppIdentity.storageIdentifier, steam: SteamModel? = nil,
-         epic: EpicModel? = nil, gog: GogModel? = nil, xbox: XboxModel? = nil,
+         epic: EpicModel? = nil, gog: GogModel? = nil, xbox: XboxModel? = nil, added: AddedProgramsModel? = nil,
          makeEpic: (@MainActor (AccountSlot) -> EpicModel)? = nil,
          custom: CustomGamesModel? = nil,
          downloads: DownloadsModel? = nil,
          gamesFolder: GamesFolderModel? = nil,
-         performance: PerformanceReports? = nil, estimates: PerformanceEstimates? = nil, updates: AppUpdates? = nil,
+         ratings: CompatibilityRatings? = nil, updates: AppUpdates? = nil,
          protonExperimental: OptionalProtonModel? = nil,
          protonGe: OptionalProtonModel? = nil,
          support: SupportModel? = nil, thermal: ThermalLog = .shared,
@@ -113,8 +104,6 @@ final class AppModel {
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "system") ?? .system
         language = AppLanguage(defaults: defaults, domain: defaultsDomain)
         updatesGamesAutomatically = defaults.object(forKey: Self.automaticUpdatesKey) as? Bool ?? true
-        let sharesGamePerformance = defaults.object(forKey: Self.sharePerformanceKey) as? Bool ?? false
-        self.sharesGamePerformance = sharesGamePerformance
         // Every storefront's library shares one cache, as every cache of the
         // directory does, `LaunchHistory.live`'s included.
         let libraryCache = LibraryCache(directory: directory.path)
@@ -143,6 +132,7 @@ final class AppModel {
             XboxModel(directory: directory, slot: slot, gameSessions: xboxSessions, libraryCache: libraryCache)
         }
         self.custom = custom ?? CustomGamesModel(directory: directory)
+        self.added = added ?? .live()
         restoringAccounts = Set(self.steam.accounts.map(\.slot) + self.epic.accounts.map(\.slot)
             + self.gog.accounts.map(\.slot) + self.xbox.accounts.map(\.slot))
         self.overlay = GameOverlayController(steam: self.steam, epic: self.epic, gog: self.gog, xbox: self.xbox,
@@ -150,11 +140,8 @@ final class AppModel {
         inviteNotifier = overlay.notifier
         self.downloads = downloads ?? DownloadsModel(defaults: defaults)
         self.gamesFolder = gamesFolder ?? GamesFolderModel(library: directory)
-        let performance = performance ?? PerformanceReports(isEnabled: sharesGamePerformance)
-        performance.isEnabled = sharesGamePerformance
-        self.performance = performance
+        self.ratings = ratings ?? CompatibilityRatings(defaults: defaults)
         self.thermal = thermal
-        self.estimates = estimates ?? PerformanceEstimates()
         self.updates = updates ?? AppUpdates(defaults: defaults)
         let appLocations = ObeliskLocations.of(library: directory)
         self.protonExperimental = protonExperimental
@@ -173,27 +160,25 @@ final class AppModel {
         vr.onRequestQuit = { [weak self] in
             Task { @MainActor [weak self] in await self?.stopGames() }
         }
-        reportPerformance()
+        offerRatings()
         observeGameRunning()
         observeVRLaunches()
         followFriends()
     }
 
-    /// Each storefront's ended games go to the performance reports, with the
-    /// title its library knows them by.
-    private func reportPerformance() {
-        report(steam.gameSessions) { [steam] id in steam.accounts.lazy.compactMap { $0.gameName(appId: id) }.first }
-        report(epic.gameSessions) { [epic] id in epic.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
-        report(gog.gameSessions) { [gog] id in gog.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
-        report(xbox.gameSessions) { [xbox] id in xbox.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+    /// Offer an optional rating for storefront games the library recognizes.
+    private func offerRatings() {
+        observeExit(steam.gameSessions) { [steam] id in steam.accounts.lazy.compactMap { $0.gameName(appId: id) }.first }
+        observeExit(epic.gameSessions) { [epic] id in epic.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+        observeExit(gog.gameSessions) { [gog] id in gog.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+        observeExit(xbox.gameSessions) { [xbox] id in xbox.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
     }
 
-    private func report<Store: GameStorefront>(_ sessions: GameSessions<Store>,
-                                               title: @escaping (Store.GameID) -> String?) {
-        let performance = performance
-        sessions.reportPlayed = { game, played in
+    private func observeExit<Store: GameStorefront>(_ sessions: GameSessions<Store>,
+                                                    title: @escaping (Store.GameID) -> String?) {
+        sessions.didPlay = { [ratings] game, played in
             guard let id = Store.storeGameID(game) else { return }
-            performance.report(played, of: id, titled: title(game), in: Store.storefront)
+            ratings.finished(played, id: id, title: title(game), store: Store.storefront)
         }
     }
 
@@ -226,6 +211,8 @@ final class AppModel {
             gog.account(signedInAs: item.account)?.downloadGame(item, cover: GogView.cover, artwork: GogView.heroArtwork)
         case .xbox:
             xbox.account(signedInAs: item.account)?.downloadGame(item, cover: XboxView.cover, artwork: XboxView.heroArtwork)
+        // An Added program downloads nothing.
+        case .added: nil
         }
         var game = known ?? DownloadGame(title: item.name, cover: nil, artwork: nil)
         game.source = account(of: item).map(title(of:)) ?? item.storefront.section.title
@@ -263,8 +250,15 @@ final class AppModel {
         case .home: closeHomeGame()
         case .account(let slot): closeGame(of: slot)
         case .custom: closeCustomGame()
+        case .other: closeGame(of: AddedProgramsModel.slot)
         case .vr, .settings: break
         }
+    }
+
+    /// The tab that shows the library of `slot`: its account's, or the Added
+    /// programs'.
+    func libraryTab(of slot: AccountSlot) -> LibraryTab {
+        slot.section == .other ? .other : .account(slot)
     }
 
     /// Returns Home from the game page it opened.
@@ -285,6 +279,7 @@ final class AppModel {
     /// Returns an account from its game page, which Home shows too when it
     /// opened it.
     private func closeGame(of slot: AccountSlot) {
+        if slot.section == .other { added.closeProgram() }
         account(slot)?.closeGamePage()
         if homeGame?.slot == slot { homeGame = nil }
     }
@@ -317,7 +312,7 @@ final class AppModel {
         case .epic: epic
         case .gog: gog
         case .xbox: xbox
-        case .home, .settings, .custom, .vr: nil
+        case .home, .settings, .custom, .other, .vr: nil
         }
     }
 
@@ -407,17 +402,21 @@ final class AppModel {
     /// How an account's tile, row and sign-in card tell it: its own
     /// standing, but restoring as long as the launch restoration lists it.
     func standing(of slot: AccountSlot) -> AccountStanding {
+        // The Added programs need no account: they are all on the Mac.
+        if slot.section == .other {
+            return .signedIn(account: nil, avatarURL: nil, games: added.programs.count, installed: 0)
+        }
         guard let standing = account(slot)?.standing else { return .signedOut(connecting: false) }
         if case .signedIn = standing { return standing }
         return restoringAccounts.contains(slot) ? .restoring : standing
     }
 
-    /// What Home shows: the libraries, a blank while saved sessions restore,
-    /// or its sign-in page.
+    /// What Home shows: the libraries, once one shows or the player added
+    /// programs, a blank while saved sessions restore, or its sign-in page.
     enum HomeContent: Equatable { case libraries, restoring, signIn }
 
     var homeContent: HomeContent {
-        if accounts.contains(where: { $0.showsLibrary }) || !custom.games.isEmpty { return .libraries }
+        if accounts.contains(where: { $0.showsLibrary }) || !custom.games.isEmpty || !added.programs.isEmpty { return .libraries }
         return restoringAccounts.isEmpty ? .signIn : .restoring
     }
 
@@ -430,12 +429,15 @@ final class AppModel {
         for account in accounts {
             if let kind = account.pendingPrompt { return AccountPrompt(slot: account.slot, kind: kind) }
         }
+        // The Added programs ask last, as the sidebar lists them.
+        if let kind = added.pendingPrompt { return AccountPrompt(slot: AddedProgramsModel.slot, kind: kind) }
         return nil
     }
 
     /// The sheet of `prompt`, asked by its account.
     func promptSheet(for prompt: AccountPrompt) -> AnyView {
-        account(prompt.slot)?.promptSheet(prompt.kind) ?? AnyView(EmptyView())
+        if prompt.slot.section == .other { return added.promptSheet(prompt.kind) }
+        return account(prompt.slot)?.promptSheet(prompt.kind) ?? AnyView(EmptyView())
     }
 
     // MARK: Support
@@ -642,7 +644,7 @@ final class AppModel {
     func refresh() {
         switch selection {
         case .home: for account in accounts { account.refresh() }
-        case .custom, .settings: break
+        case .custom, .other, .settings: break
         case .vr:
             vr.refreshRuntimeInfo()
             syncVRGames()
@@ -653,13 +655,14 @@ final class AppModel {
     // MARK: Game sessions
 
     /// Whether any storefront has a Game session, one still preparing included.
-    var runsGame: Bool { accounts.contains { $0.hasGameSession } }
+    var runsGame: Bool { accounts.contains { $0.hasGameSession } || added.hasGameSession }
 
     /// Tells the thermal log whether a game runs, as it starts and as it exits.
     private func observeGameRunning() {
         let running = withObservationTracking {
             steam.gameSessions.active?.running == true || epic.gameSessions.active?.running == true
                 || gog.gameSessions.active?.running == true || xbox.gameSessions.active?.running == true
+                || added.gameSessions.active?.running == true
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeGameRunning() }
         }
@@ -672,6 +675,7 @@ final class AppModel {
         await epic.gameSessions.stop()
         await gog.gameSessions.stop()
         await xbox.gameSessions.stop()
+        await added.gameSessions.stop()
     }
 
     // MARK: Virtual Reality

@@ -22,7 +22,7 @@
 #   --frame-rate N            the most frames a second wsd shows the game, the screen's refresh rate over a whole
 #                             number of refreshes (default: every frame)
 #   --max-drawables N         maximum CAMetalLayer drawable queue depth for wsd (e.g. 2 for low-latency)
-#   --low-latency on|off      enables wsd low-latency mode and sets max drawables to 2 when unset
+#   --low-latency on|off      enables wsd low-latency mode
 #   --metal-hud off|on|log    whether wsd enables Metal's Performance HUD (default off; also OBELISK_METAL_HUD=1 or
 #                             OBELISK_METAL_HUD_LOG=1 for explicit opt-in)
 #   --dxmt-msaa-discard on|off
@@ -258,9 +258,6 @@ wsd_args=(--dir "$sockets")
 [ "$metalfx_framegen" = on ] && wsd_args+=(--metalfx-framegen)
 [ -n "$metalfx_output_cap" ] && wsd_args+=(--metalfx-output-cap "$metalfx_output_cap")
 [ "$voice_processing" = on ] && wsd_args+=(--voice-processing)
-if [ -z "$max_drawables" ] && [ "$low_latency" = on ]; then
-    max_drawables=2
-fi
 [ "$low_latency" = on ] && wsd_args+=(--low-latency)
 [ "$headless" = on ] && wsd_args+=(--headless)
 (

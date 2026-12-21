@@ -446,7 +446,7 @@ fn low_input_delay_reaches_neptune_s_swapchain_in_the_guest() {
     assert!(options(&on, "--env").contains(&"NPT_MAX_FRAME_LATENCY=1"));
     assert_eq!(options(&on, "--low-latency"), ["on"]);
     assert!(options(&off, "--low-latency").is_empty());
-    assert_eq!(options(&on, "--max-drawables"), ["2"]);
+    assert!(options(&on, "--max-drawables").is_empty());
     assert!(options(&off, "--max-drawables").is_empty());
     config.settings.scroll_percent = 50;
     let slower = wine::target::<Plain>(
@@ -1603,8 +1603,8 @@ fn smart_frame_pacing_matches_display_refresh_for_metalfx_and_respects_overrides
     assert_eq!(options(&host_target, "--frame-rate"), ["72"]);
     assert_eq!(options(&host_target, "--metal-hud"), ["log"]);
 
-    // Low-latency capped Spatial without FrameGen emits --frame-rate + --max-drawables 2
-    // without forcing NPT_WSD_PACING=latch.
+    // Low-latency capped Spatial without FrameGen emits --frame-rate + --low-latency on
+    // without forcing --max-drawables 2 (which halves 120 Hz ProMotion throughput) or NPT_WSD_PACING=latch.
     let mut low_lat_spatial = spatial_60.clone();
     low_lat_spatial.settings.frame_cap = Some(60);
     low_lat_spatial.settings.low_latency = true;
@@ -1618,7 +1618,7 @@ fn smart_frame_pacing_matches_display_refresh_for_metalfx_and_respects_overrides
     .unwrap();
     assert_eq!(options(&low_lat_target, "--frame-rate"), ["60"]);
     assert_eq!(options(&low_lat_target, "--low-latency"), ["on"]);
-    assert_eq!(options(&low_lat_target, "--max-drawables"), ["2"]);
+    assert!(options(&low_lat_target, "--max-drawables").is_empty());
     let low_lat_vars = options(&low_lat_target, "--env");
     assert!(
         !low_lat_vars.iter().any(|v| v.starts_with("NPT_WSD_PACING=")),

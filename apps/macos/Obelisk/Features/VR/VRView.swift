@@ -193,7 +193,7 @@ struct VRView: View {
 
     @ViewBuilder
     private var virtualDesktopRows: some View {
-        ObeliskRow(title: "Virtual Desktop Bridge") {
+        ObeliskRow(title: "Virtual Desktop Bridge (Experimental)") {
             SymbolTile(
                 name: "desktopcomputer.and.arrow.down",
                 colors: vr.vdConnected ? TileColors.green : (vr.vdEnabled ? TileColors.blue : TileColors.graphite)
@@ -203,7 +203,7 @@ struct VRView: View {
                  ? "Connected: \(vr.vdDisplayName) (\(vr.vdPeerIP))"
                  : "Stream your macOS desktop and VR games to the official Virtual Desktop app (1.34.25+) with seamless Desktop ↔ VR switching. Sign into Virtual Desktop Streamer once, quit it, then enable this and start the VR server.")
         } accessory: {
-            Toggle("Virtual Desktop Bridge",
+            Toggle("Virtual Desktop Bridge (Experimental)",
                    isOn: Binding(get: { vr.vdEnabled }, set: { vr.vdEnabled = $0 }))
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -296,7 +296,7 @@ struct VRView: View {
 
     @ViewBuilder
     private var alvrRows: some View {
-        ObeliskRow(title: "ALVR Bridge") {
+        ObeliskRow(title: "ALVR Bridge (Experimental)") {
             SymbolTile(
                 name: "visionpro",
                 colors: vr.alvrConnected ? TileColors.green : (vr.alvrEnabled ? TileColors.violet : TileColors.graphite)
@@ -304,7 +304,7 @@ struct VRView: View {
         } detail: {
             Text("Stream PCVR games like VRChat directly to the official ALVR app (v20.14.x) on Apple Vision Pro, Pico, Vive Focus, or Quest — no sideloading or extra app required. Supports PSVR2 Sense & standard VR controllers, 26-joint hand tracking, eye/face tracking → VRCFT OSC, and stereo audio.")
         } accessory: {
-            Toggle("ALVR Bridge",
+            Toggle("ALVR Bridge (Experimental)",
                    isOn: Binding(get: { vr.alvrEnabled }, set: { vr.alvrEnabled = $0 }))
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -915,24 +915,6 @@ struct VRView: View {
 
                 ObeliskCardDivider()
 
-                ObeliskRow(title: L10n.string("ui.vr.streaming.framegen")) {
-                    SymbolTile(name: "bolt.horizontal.fill", colors: TileColors.gold)
-                } detail: {
-                    Text(vr.frameGenMode.detail)
-                } accessory: {
-                    GlassMenuPicker(
-                        title: L10n.string("ui.vr.streaming.framegen"),
-                        value: vr.frameGenMode.title,
-                        selection: Binding(get: { vr.frameGenMode }, set: { vr.frameGenMode = $0 }),
-                        identifier: "vr-framegen"
-                    ) {
-                        ForEach(VRFrameGenMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                }
-
-                ObeliskCardDivider()
                 ObeliskRow(title: L10n.string("ui.vr.streaming.audio")) {
                     SymbolTile(name: "speaker.wave.2.fill", colors: TileColors.green)
                 } detail: {
@@ -1038,6 +1020,9 @@ struct VRView: View {
                     Text(vr.faceTrackingActive
                          ? L10n.string("ui.vr.streaming.face_tracking_active")
                          : L10n.string("ui.vr.streaming.face_tracking_detail"))
+                    if vr.vdEnabled && !vr.faceTrackingActive {
+                        Text("On Quest, open Virtual Desktop → Streaming and enable Forward tracking data to PC.")
+                    }
                 } accessory: {
                     Toggle(L10n.string("ui.vr.streaming.face_tracking"),
                            isOn: Binding(get: { vr.faceTrackingOSC }, set: { vr.faceTrackingOSC = $0 }))
@@ -1175,14 +1160,6 @@ struct VRView: View {
                         }
                     }
                 }
-
-                ObeliskCardDivider()
-
-                virtualDesktopRows
-
-                ObeliskCardDivider()
-
-                alvrRows
 
                 ObeliskCardDivider()
 
@@ -1810,6 +1787,25 @@ struct VRView: View {
 
                 ObeliskCardDivider()
 
+                ObeliskRow(title: L10n.string("ui.vr.streaming.framegen")) {
+                    SymbolTile(name: "bolt.horizontal.fill", colors: TileColors.gold)
+                } detail: {
+                    Text(vr.frameGenMode.detail)
+                } accessory: {
+                    GlassMenuPicker(
+                        title: L10n.string("ui.vr.streaming.framegen"),
+                        value: vr.frameGenMode.title,
+                        selection: Binding(get: { vr.frameGenMode }, set: { vr.frameGenMode = $0 }),
+                        identifier: "vr-framegen"
+                    ) {
+                        ForEach(VRFrameGenMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                }
+
+                ObeliskCardDivider()
+
                 ObeliskRow(title: L10n.string("ui.vr.advanced.msaa_discard")) {
                     SymbolTile(name: "square.stack.3d.down.right", colors: vr.dxmtMsaaDiscardInVR ? TileColors.violet : TileColors.graphite)
                 } detail: {
@@ -1840,6 +1836,14 @@ struct VRView: View {
                         .pointerCursor()
                         .accessibilityIdentifier("vr-auto-fix-usb-ncm")
                 }
+
+                ObeliskCardDivider()
+
+                alvrRows
+
+                ObeliskCardDivider()
+
+                virtualDesktopRows
 
                 ObeliskCardDivider()
 

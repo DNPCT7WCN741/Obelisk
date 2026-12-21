@@ -4,7 +4,10 @@
 //! anti-cheat then loads its Linux module. Only the games whose Launch settings
 //! name the engine run there, by their profile's choice or their player's;
 //! every other Windows game keeps Rosetta's Wine.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Programs};
+use super::{
+    Adapter, Additions, Config, Engine, Facts, Furnisher, Game, Graphics, Program, Programs,
+    prerequisites,
+};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
@@ -17,6 +20,9 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+
+mod libraries;
+pub(crate) use libraries::missing as missing_libraries;
 
 /// Starts the window server and Neptune's render server, then the game, and
 /// ends them with it (see the script).
@@ -70,6 +76,8 @@ const DIRECT3D: [&str; 3] = ["d3d11.dll", "dxgi.dll", "d3d12.dll"];
 /// prefix's system32 holds a copy. A game without either ends once its
 /// Direct3D fails to load, with nothing said.
 const NEPTUNE: &str = "nptunix.dll";
+/// Wine's own 64-bit DLLs, in the runtime.
+const WINE_DLLS: &str = "wine/lib/wine/x86_64-windows";
 /// Creating a prefix through the engine takes about a minute.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Records, in a runtime, the macOS build Rosetta translated its D3DMetal for.
@@ -325,8 +333,8 @@ impl Adapter for ProtonExperimentalEngine {
         &PROTON_EXP_FACTS
     }
 
-    fn architecture(&self, config: &Config) -> Architecture {
-        LinuxEngine.architecture(config)
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture {
+        LinuxEngine.architecture(settings)
     }
 
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
@@ -356,7 +364,7 @@ impl Adapter for ProtonExperimentalEngine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
@@ -410,8 +418,8 @@ impl Adapter for ProtonGeEngine {
         &PROTON_GE_FACTS
     }
 
-    fn architecture(&self, config: &Config) -> Architecture {
-        LinuxEngine.architecture(config)
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture {
+        LinuxEngine.architecture(settings)
     }
 
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
@@ -441,7 +449,7 @@ impl Adapter for ProtonGeEngine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
@@ -498,8 +506,8 @@ impl Adapter for LinuxEngine {
     /// The launcher, the engine and DXMT's render server are native
     /// programs. D3DMetal is an Intel library: the launcher starts the Intel
     /// render server for it, which does not start without Rosetta.
-    fn architecture(&self, config: &Config) -> Architecture {
-        match config.settings.graphics {
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture {
+        match settings.graphics {
             Graphics::Dxmt => Architecture::Arm64,
             Graphics::D3DMetal => Architecture::Intel,
         }
@@ -542,7 +550,13 @@ impl Adapter for LinuxEngine {
         let variant = variant_of(config);
         let direct3d = DIRECT3D.map(|library| config.runtime.join("windows").join(library));
         let neptune = config.runtime.join(variant.wine_dlls()).join(NEPTUNE);
-        if !direct3d.iter().chain([&neptune]).all(|file| file.is_file()) {
+        if config.settings.engine == Engine::Linux {
+            let missing = missing_libraries(&config.runtime);
+            if !missing.is_empty() {
+                crate::diagnostics::log(&format!("Wine is missing or cannot load {missing:?}"));
+                return Err(Error::WineIncomplete);
+            }
+        } else if !direct3d.iter().chain([&neptune]).all(|file| file.is_file()) {
             return Err(Error::WineIncomplete);
         }
         crate::files::private_directory(home(&config.prefix)?)?;
@@ -567,15 +581,19 @@ impl Adapter for LinuxEngine {
             link_steam_client(config)?;
         }
         storefront.furnish_prefix(config)?;
+        if config.settings.engine == Engine::Linux {
+            libraries::furnish(config)?;
+        } else {
+            let system32 = config.prefix.join("drive_c/windows/system32");
+            for (library, name) in direct3d.iter().zip(DIRECT3D) {
+                fs::copy(library, system32.join(name))?;
+            }
+            let copy = system32.join(NEPTUNE);
+            if !copy.exists() {
+                fs::copy(&neptune, copy)?;
+            }
+        }
         install_prerequisites(config, install, &storefront.prerequisites_to_run()?)?;
-        let system32 = config.prefix.join("drive_c/windows/system32");
-        for (library, name) in direct3d.iter().zip(DIRECT3D) {
-            fs::copy(library, system32.join(name))?;
-        }
-        let copy = system32.join(NEPTUNE);
-        if !copy.exists() {
-            fs::copy(&neptune, copy)?;
-        }
         if config.settings.vr_mode.is_enabled() {
             crate::vr::prepare_linux_prefix(config, locations, install)?;
         } else {
@@ -597,11 +615,15 @@ impl Adapter for LinuxEngine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
+        // Only Rosetta's Wine installs a package, as it runs every installer.
+        let Program::Executable(program) = program else {
+            return Err(Error::NotExecutable);
+        };
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
         let mut environment = environment;
@@ -953,27 +975,39 @@ fn guest_path(install: &Path, path: &Path) -> Option<String> {
     })
 }
 
-/// Creates or updates the prefix through the engine, under its timeout
-/// wrapper, which ends every process of the engine it started.
-fn boot(config: &Config, action: &str) -> Result<(), Error> {
+/// A bounded Wine command. The timeout wrapper owns every guest process,
+/// including any descendants still running when the command exits.
+fn guest(
+    config: &Config,
+    install: Option<&Path>,
+    cwd: &str,
+    timeout: Duration,
+) -> Result<Command, Error> {
     let engine = config.runtime.join("engine");
     let mut command = Command::new(engine.join("run-with-timeout.sh"));
     command
-        .arg(BOOT_TIMEOUT.as_secs().to_string())
+        .arg(timeout.as_secs().to_string())
         .arg(engine.join("fexdarwin-run"))
-        .args(["--cwd", HOME]);
+        .args(["--cwd", cwd]);
     for (name, value) in guest_environment(config) {
         command.arg("--env").arg(format!("{name}={value}"));
     }
-    let script = format!("/opt/wine/bin/wine wineboot {action}; /opt/wine/bin/wineserver -w");
-    let status = command
-        .args(["/bin/sh", "-c", &script])
+    command
         .env_clear()
         .env("FEXDARWIN_LKD", "1")
         .env("FEXDARWIN_ROOT", config.runtime.join("root"))
         .env("FEXDARWIN_ROOT_RO", "1")
-        .env("FEXDARWIN_BIND", binds(config, None)?)
-        .stdin(Stdio::null())
+        .env("FEXDARWIN_BIND", binds(config, install)?)
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+/// Creates or updates the prefix through the engine, under its timeout
+/// wrapper, which ends every process of the engine it started.
+fn boot(config: &Config, action: &str) -> Result<(), Error> {
+    let script = format!("/opt/wine/bin/wine wineboot {action}; /opt/wine/bin/wineserver -w");
+    let status = guest(config, None, HOME, BOOT_TIMEOUT)?
+        .args(["/bin/sh", "-c", &script])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;
@@ -995,6 +1029,32 @@ fn dotnet_installer(program: &Path) -> bool {
     lower.ends_with(".exe") && (lower.starts_with("dotnetfx") || lower.starts_with("ndp"))
 }
 
+/// Whether `step` is a safe headless redistributable installer for the Linux
+/// engine (silent DirectX setup, or installers under `_CommonRedist` / `Redist`
+/// / OpenAL / Visual C++ redistributables). Interactive DirectX setups or
+/// arbitrary game binaries are skipped.
+fn headless_prerequisite(step: &super::Prerequisite) -> Option<&super::Prerequisite> {
+    if step.programs.is_empty() {
+        return None;
+    }
+    let ok = step.programs.iter().all(|(program, arguments)| {
+        let name = program
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if name == "dxsetup.exe" {
+            let args = super::command_line(arguments);
+            return args.len() == 1 && args[0].eq_ignore_ascii_case("/silent");
+        }
+        program.components().any(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            s.eq_ignore_ascii_case("_CommonRedist") || s.eq_ignore_ascii_case("Redist")
+        })
+    });
+    ok.then_some(step)
+}
+
 /// Runs, in order, the storefront prerequisites this Linux-engine prefix has
 /// not run yet (such as Steam's OpenAL, DirectX, or Visual C++ installers).
 /// One that fails or outlasts its timeout runs again on the next launch; the
@@ -1002,38 +1062,30 @@ fn dotnet_installer(program: &Path) -> bool {
 fn install_prerequisites(
     config: &Config,
     install: &Path,
-    prerequisites: &[super::Prerequisite],
+    steps: &[super::Prerequisite],
 ) -> Result<(), Error> {
-    let mut ran = super::rosetta::ran_prerequisites(&config.prefix)?;
     let has_mono = mono(config).is_some();
-    let pending: Vec<_> = prerequisites
-        .iter()
-        .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
-        .collect();
-    if pending.is_empty() {
-        return Ok(());
-    }
     let Ok(canonical_install) = install.canonicalize() else {
         return Ok(());
     };
-    let log = fs::File::create(config.prefix.join(super::rosetta::PREREQUISITES_LOG))?;
-    for prerequisite in pending {
-        if has_mono
-            && !prerequisite.programs.is_empty()
-            && prerequisite
-                .programs
-                .iter()
-                .all(|(program, _)| dotnet_installer(program))
-        {
-            ran.insert(prerequisite.id.clone());
-            super::rosetta::record_prerequisites(&config.prefix, &ran)?;
-            continue;
-        }
-        if run_prerequisite(config, install, &canonical_install, prerequisite, &log)? {
-            ran.insert(prerequisite.id.clone());
-            super::rosetta::record_prerequisites(&config.prefix, &ran)?;
-        }
-    }
+    prerequisites::install(
+        &config.prefix,
+        install,
+        steps,
+        headless_prerequisite,
+        |prerequisite, log| {
+            if has_mono
+                && !prerequisite.programs.is_empty()
+                && prerequisite
+                    .programs
+                    .iter()
+                    .all(|(program, _)| dotnet_installer(program))
+            {
+                return Ok(true);
+            }
+            run_prerequisite(config, install, &canonical_install, prerequisite, log)
+        },
+    )?;
     Ok(())
 }
 
@@ -1047,7 +1099,7 @@ fn run_prerequisite(
     log: &fs::File,
 ) -> Result<bool, Error> {
     let engine = config.runtime.join("engine");
-    let bind = binds(config, Some(canonical_install))?;
+    let bind = binds(config, Some(install))?;
     let host_win_raw = super::windows_path(install);
     let host_win_canon = super::windows_path(canonical_install);
     let guest_win_root = format!("Z:{}", GAME.replace('/', "\\"));
@@ -1073,13 +1125,13 @@ fn run_prerequisite(
             });
         let mut command = Command::new(engine.join("run-with-timeout.sh"));
         command
-            .arg(super::rosetta::PREREQUISITE_TIMEOUT.as_secs().to_string())
+            .arg(prerequisites::TIMEOUT.as_secs().to_string())
             .arg(engine.join("fexdarwin-run"))
             .args(["--cwd", &guest_cwd]);
         for (name, value) in guest_environment(config) {
             command.arg("--env").arg(format!("{name}={value}"));
         }
-        if super::rosetta::visual_cpp_installer(program) {
+        if super::macos::visual_cpp_installer(program) {
             command
                 .arg("--env")
                 .arg("CX_HIDE_BUILTIN_VERSION_RESOURCES=1");
@@ -1110,7 +1162,7 @@ fn run_prerequisite(
         let status = command.status()?;
         if !status
             .code()
-            .is_some_and(|code| super::rosetta::INSTALLED.contains(&code))
+            .is_some_and(|code| super::macos::INSTALLED.contains(&code))
         {
             return Ok(false);
         }

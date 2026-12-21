@@ -1,9 +1,12 @@
 //! The Steam host of a Steam game: the sandboxed process that holds the
 //! account's Steam session for one game, from the pinned Steam components,
 //! and what it tells of the game's requests while the game runs.
+mod app_manifest;
 mod files;
 mod licenses;
 mod process;
+
+pub use app_manifest::Installed;
 
 use super::{Control, Error};
 use crate::{
@@ -59,6 +62,10 @@ pub struct Config {
     /// Shared read-only Steam Workshop root (`<library>/SteamWorkshop/steamapps/workshop`).
     #[serde(default)]
     pub workshop: Option<PathBuf>,
+    /// The game's installation as Steam's own client records it, which the
+    /// host's client reads to tell the game which of its DLC are installed.
+    #[serde(default)]
+    pub installed: Option<Installed>,
 }
 
 /// Where the pinned Steam client keeps its files under the `HOME` it runs
@@ -164,6 +171,9 @@ impl Startup {
         if let Some(workshop) = &config.workshop {
             let _ = prepared.enable_workshop(workshop);
         }
+        // Nor does a manifest that cannot be written stop the game: it only
+        // finds none of its DLC installed.
+        let _ = prepared.enable_library(config.app_id, config.installed.as_ref(), id);
         self.check_cancelled()?;
         let service = format!(
             "com.zagrios.obelisk.discovery.{}",

@@ -1252,6 +1252,7 @@ fn apply_staged_inner(
             }
         }
     }
+    crate::wine::linux_engine::ensure_guest_ipv4_preference(&staged.join("linux/root"));
 
     let mut unpacked_wine: Option<tempfile::TempDir> = None;
     if let Some(tarball) = &files.wine_media_clipboard {

@@ -612,6 +612,14 @@ fn cyberpunk_limits_wine_on_both_stores_but_leaves_the_bonus_content_alone() {
 }
 
 #[test]
+fn vrchat_limits_wine_to_eight_logical_processors_on_the_linux_engine() {
+    let vrchat = by_id(Game::Steam { app_id: 438100 });
+    assert_eq!(vrchat.engine, Engine::Linux);
+    assert_eq!(vrchat.graphics, Graphics::Dxmt);
+    assert_eq!(vrchat.variables.get("WINENCPU").map(String::as_str), Some("8"));
+}
+
+#[test]
 fn conditional_settings_require_a_matching_action_and_safe_paths() {
     use serde_json::json;
     for (key, value) in [

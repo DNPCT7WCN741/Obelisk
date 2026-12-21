@@ -53,11 +53,14 @@
     },
     {
       "name": "VRChat",
-      "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unity renders it with Direct3D 11, through DXMT as Rocket League. Its publisher executable, launch.exe, is a .NET program and the engine's Wine has no Mono: the game starts with the Easy Anti-Cheat bootstrapper launch.exe would start, with the same arguments, such as Steam's --no-vr.",
+      "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unity renders it with Direct3D 11, through DXMT as Rocket League. Its publisher executable, launch.exe, is a .NET program and the engine's Wine has no Mono: the game starts with the Easy Anti-Cheat bootstrapper launch.exe would start, with the same arguments, such as Steam's --no-vr. Limit Wine to eight logical processors on larger machines so Unity's startup thread pools do not race and hang the login screen on >8-core Macs.",
       "steam": 438100,
       "engine": "Linux",
       "graphics": "Dxmt",
-      "executable": "start_protected_game.exe"
+      "executable": "start_protected_game.exe",
+      "variables": {
+        "WINENCPU": "8"
+      }
     },
     {
       "name": "MY HERO ULTRA RUMBLE",

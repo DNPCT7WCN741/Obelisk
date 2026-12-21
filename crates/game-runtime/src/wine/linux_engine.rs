@@ -625,6 +625,7 @@ impl Adapter for LinuxEngine {
             return Err(Error::NotExecutable);
         };
         let guest = Guest::of(config, additions.steam_client);
+        ensure_guest_ipv4_preference(&config.runtime.join("root"));
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
         let mut environment = environment;
         let hud_mode = crate::metal_hud::resolve_mode_with_host(
@@ -957,6 +958,51 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         .chain(locale)
         .chain(config.settings.variables.clone())
         .collect()
+}
+
+/// Ensure Voile's Linux guest `/etc/gai.conf` prefers IPv4 over IPv6 when both
+/// A and AAAA records exist (RFC 6724 `precedence ::ffff:0:0/96  100`).
+///
+/// Voile's stock rootfs ships `etc/gai.conf` with all rules commented out, so
+/// glibc attempts IPv6 first. Because guest IPv6 connections do not reach macOS
+/// cleanly under LKD, dual-stack endpoints such as VRChat's `api.vrchat.cloud`
+/// (2 AAAA records) stall 20–40 seconds per startup/world fetch before falling
+/// back to IPv4. Preferring IPv4 avoids the stall while still allowing
+/// IPv6-only hosts to resolve.
+pub(crate) fn ensure_guest_ipv4_preference(linux_root: &Path) {
+    let etc_dir = linux_root.join("etc");
+    if !etc_dir.is_dir() {
+        return;
+    }
+    let gai_conf = etc_dir.join("gai.conf");
+    let existing = match fs::read_to_string(&gai_conf) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return,
+    };
+    let already_set = existing.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let mut parts = trimmed.split_whitespace();
+        matches!(
+            (parts.next(), parts.next()),
+            (Some("precedence"), Some("::ffff:0:0/96"))
+        )
+    });
+    if already_set {
+        return;
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(
+        "# Obelisk FX: prefer IPv4 over IPv6 in the Linux guest to avoid dual-stack connect stalls.\n\
+         precedence ::ffff:0:0/96  100\n",
+    );
+    let _ = fs::write(&gai_conf, updated);
 }
 
 /// Where the guest sees `path`, a file or folder inside `install`.

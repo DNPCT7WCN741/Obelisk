@@ -1756,3 +1756,59 @@ fn dxmt_msaa_discard_respects_vr_defaults_overrides_and_backend() {
     compat.settings.compatibility = true;
     assert_eq!(effective_dxmt_msaa_discard(&compat), None);
 }
+
+#[test]
+fn vrchat_linux_launch_forwards_winencpu_8_and_sets_ipv4_gai_conf() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    let executable = install.join("start_protected_game.exe");
+    fs::write(&executable, pe()).unwrap();
+    let launched = launch_target(&executable, &[]);
+
+    let profile = crate::profile::of(crate::profile::Game::Steam { app_id: 438100 }, &install);
+    let mut cfg = linux_config(&root);
+    cfg.settings.variables = profile.variables.clone();
+    let etc = cfg.runtime.join("root/etc");
+    fs::create_dir_all(&etc).unwrap();
+    let gai_conf = etc.join("gai.conf");
+    fs::write(&gai_conf, "#precedence ::ffff:0:0/96  100\n").unwrap();
+
+    let target = wine::target::<Plain>(&cfg, &game(&install), &launched, HashMap::new(), None).unwrap();
+    let env_opts = options(&target, "--env");
+    assert!(
+        env_opts.contains(&"WINENCPU=8"),
+        "expected WINENCPU=8 in guest env: {env_opts:?}"
+    );
+    let after_first = fs::read_to_string(&gai_conf).unwrap();
+    assert!(
+        after_first
+            .lines()
+            .any(|l| l.trim() == "precedence ::ffff:0:0/96  100"),
+        "expected uncommented IPv4 precedence in gai.conf: {after_first:?}"
+    );
+
+    // Idempotent on subsequent launches.
+    let _ = wine::target::<Plain>(&cfg, &game(&install), &launched, HashMap::new(), None).unwrap();
+    let after_second = fs::read_to_string(&gai_conf).unwrap();
+    assert_eq!(after_first, after_second);
+}
+
+#[test]
+fn ensure_guest_ipv4_preference_handles_missing_and_custom_gai_conf() {
+    let tmp = tempfile::tempdir().unwrap();
+    let etc = tmp.path().join("etc");
+    fs::create_dir_all(&etc).unwrap();
+    let gai_conf = etc.join("gai.conf");
+
+    // Creates gai.conf when missing inside an existing etc/ directory.
+    ensure_guest_ipv4_preference(tmp.path());
+    let created = fs::read_to_string(&gai_conf).unwrap();
+    assert!(created.contains("precedence ::ffff:0:0/96  100"));
+
+    // Respects a custom uncommented rule without duplicating it.
+    let custom = "precedence ::ffff:0:0/96 90\n";
+    fs::write(&gai_conf, custom).unwrap();
+    ensure_guest_ipv4_preference(tmp.path());
+    assert_eq!(fs::read_to_string(&gai_conf).unwrap(), custom);
+}

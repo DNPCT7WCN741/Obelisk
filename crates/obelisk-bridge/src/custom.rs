@@ -199,6 +199,53 @@ pub fn backup_wine_prefix_saves(locations: ObeliskLocations, prefix: String) -> 
     .map(|path| path.to_string_lossy().into_owned())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CustomProgramMetadata {
+    pub title: String,
+    pub icon_bytes: Option<Vec<u8>>,
+    pub is_installer: bool,
+    pub is_package: bool,
+    pub is_arm64_windows: bool,
+    pub is_windows: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CustomPrefixShortcut {
+    pub name: String,
+    pub program: String,
+    pub arguments: Vec<String>,
+}
+
+/// Extracts display title, embedded `.ico` bytes, architecture, and installer hints
+/// from a custom `.exe` or `.msi` file.
+#[uniffi::export]
+pub fn inspect_custom_program(path: String) -> CustomProgramMetadata {
+    let info = custom::inspect_program(std::path::Path::new(&path));
+    CustomProgramMetadata {
+        title: info.title,
+        icon_bytes: info.icon_bytes,
+        is_installer: info.is_installer,
+        is_package: info.is_package,
+        is_arm64_windows: info.is_arm64_windows,
+        is_windows: info.is_windows,
+    }
+}
+
+/// Scans a custom game's Wine prefix for Start Menu and Desktop `.lnk` shortcuts
+/// pointing to runnable Windows executables (excluding uninstallers).
+#[uniffi::export]
+pub fn find_custom_prefix_shortcuts(prefix: String, engine: LaunchEngine) -> Vec<CustomPrefixShortcut> {
+    let engine = Engine::from(engine);
+    custom::find_prefix_shortcuts(std::path::Path::new(&prefix), engine)
+        .into_iter()
+        .map(|s| CustomPrefixShortcut {
+            name: s.name,
+            program: s.program.to_string_lossy().into_owned(),
+            arguments: s.arguments,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

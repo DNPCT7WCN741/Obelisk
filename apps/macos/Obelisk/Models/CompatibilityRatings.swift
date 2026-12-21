@@ -501,8 +501,7 @@ final class CompatibilityRatings {
         self.load = load
         self.loadReviews = loadReviews
         self.submit = submit
-        promptsEnabled = defaults.object(forKey: Self.promptsKey) as? Bool
-            ?? defaults.object(forKey: "obelisk.games.sharePerformance") as? Bool ?? true
+        promptsEnabled = false
     }
 
     /// One table for every game, at most once an hour. Opening a game page
@@ -541,9 +540,10 @@ final class CompatibilityRatings {
         defaults.set(try? JSONEncoder().encode(run), forKey: run.game.key)
     }
 
-    /// Save the session before prompting so dismissing the sheet counts as having been asked.
+    /// Save the session locally so the player can still review or rate from
+    /// the game page if they choose, without popping up an exit prompt.
     func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront) {
-        guard store != .added, let title, !title.isEmpty else { return }
+        guard store != .added, !(store == .steam && id == "438100"), let title, !title.isEmpty else { return }
         let options = RatingOptions(played.launchOptions, profileArguments: played.profileArguments,
                                     customArguments: played.customArguments)
         guard options != nil || played.launchOptions.engine == nil else { return }
@@ -557,9 +557,6 @@ final class CompatibilityRatings {
                            comment: changed ? nil : previous?.comment,
                            ratingBeforeChange: changed ? previous?.lastSubmittedRating : previous?.ratingBeforeChange)
         if previous != run { remember(run) }
-        guard changed, promptsEnabled else { return }
-        if draft == nil && browsing == nil { draft = RatingDraft(run) }
-        else if !queued.contains(game) { queued.append(game) }
     }
 
     /// Keep the last list for quick reopens without retaining the whole library.

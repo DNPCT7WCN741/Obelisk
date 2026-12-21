@@ -255,10 +255,13 @@ final class AppModel {
         }
     }
 
-    /// The tab that shows the library of `slot`: its account's, or the Added
-    /// programs'.
+    /// The tab that shows the library of `slot`: its account's, Custom, or Other.
     func libraryTab(of slot: AccountSlot) -> LibraryTab {
-        slot.section == .other ? .other : .account(slot)
+        switch slot.section {
+        case .custom: .custom
+        case .other: .other
+        default: .account(slot)
+        }
     }
 
     /// Returns Home from the game page it opened.
@@ -402,6 +405,10 @@ final class AppModel {
     /// How an account's tile, row and sign-in card tell it: its own
     /// standing, but restoring as long as the launch restoration lists it.
     func standing(of slot: AccountSlot) -> AccountStanding {
+        // Custom games need no account: they are all on the Mac.
+        if slot.section == .custom {
+            return .signedIn(account: nil, avatarURL: nil, games: custom.games.count, installed: 0)
+        }
         // The Added programs need no account: they are all on the Mac.
         if slot.section == .other {
             return .signedIn(account: nil, avatarURL: nil, games: added.programs.count, installed: 0)

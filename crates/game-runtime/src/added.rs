@@ -20,7 +20,7 @@
 mod catalog;
 mod launch;
 mod pick;
-mod shortcuts;
+pub(crate) mod shortcuts;
 #[cfg(test)]
 mod tests;
 

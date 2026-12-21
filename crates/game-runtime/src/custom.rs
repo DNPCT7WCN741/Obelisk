@@ -1,7 +1,7 @@
 //! Launching and process supervision of custom/non-store Windows executables in Obelisk.
 
 use crate::{
-    Locations, launch, launch_settings, pe, voile,
+    Locations, added, launch, launch_settings, msi, pe, voile,
     vr::VrMode,
     wine::{self, Engine, Graphics, GraphicsOptions},
 };
@@ -150,6 +150,115 @@ pub fn is_linux_binary(executable: &Path) -> bool {
     magic == [0x7f, b'E', b'L', b'F'] || &magic[0..2] == b"#!"
 }
 
+/// Metadata extracted from a custom program or installer before adding or displaying it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomProgramInfo {
+    /// Product name from the PE version resource, MSI metadata, or file stem.
+    pub title: String,
+    /// Embedded Windows `.ico` bytes extracted from a PE executable, if present.
+    pub icon_bytes: Option<Vec<u8>>,
+    /// Whether the file looks like a Windows installer (`.msi` or setup/install `.exe`).
+    pub is_installer: bool,
+    /// Whether the file is a Windows Installer package (`.msi`).
+    pub is_package: bool,
+    /// Whether the file is a Windows ARM64 binary (not runnable under Wine x86-64).
+    pub is_arm64_windows: bool,
+    /// Whether the file is a recognized Windows PE or MSI binary.
+    pub is_windows: bool,
+}
+
+/// A program shortcut found in a custom game's Wine prefix (Start Menu / Desktop `.lnk`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomPrefixShortcut {
+    pub name: String,
+    pub program: PathBuf,
+    pub arguments: Vec<String>,
+}
+
+fn names_an_installer(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("setup") || lower.contains("install")
+}
+
+/// Inspects a Windows `.exe` / `.msi` or other executable to extract its display title,
+/// embedded icon, architecture, and whether it appears to be an installer.
+pub fn inspect_program(path: &Path) -> CustomProgramInfo {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+
+    if let Some(program) = pe::Program::open(path) {
+        let machine = program.machine();
+        let is_arm64_windows = matches!(machine, pe::Machine::Arm64 | pe::Machine::Arm64Ec);
+        let description = program.description();
+        let is_installer = [Some(stem.as_str()), description.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(names_an_installer);
+        let title = program
+            .product_name()
+            .or(description)
+            .filter(|t| !names_an_installer(t))
+            .unwrap_or(stem);
+        let icon_bytes = program.icon();
+        return CustomProgramInfo {
+            title,
+            icon_bytes,
+            is_installer,
+            is_package: false,
+            is_arm64_windows,
+            is_windows: true,
+        };
+    }
+
+    if let Some(package) = msi::Package::open(path) {
+        let machine = package.machine();
+        let is_arm64_windows = matches!(machine, pe::Machine::Arm64 | pe::Machine::Arm64Ec);
+        let title = package
+            .product_name()
+            .filter(|t| !names_an_installer(t))
+            .unwrap_or(stem);
+        return CustomProgramInfo {
+            title,
+            icon_bytes: None,
+            is_installer: true,
+            is_package: true,
+            is_arm64_windows,
+            is_windows: true,
+        };
+    }
+
+    CustomProgramInfo {
+        title: stem,
+        icon_bytes: None,
+        is_installer: path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("msi")),
+        is_package: path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("msi")),
+        is_arm64_windows: false,
+        is_windows: false,
+    }
+}
+
+/// Scans a custom game's Wine prefix for Start Menu and Desktop `.lnk` shortcuts
+/// pointing to runnable Windows executables (excluding uninstallers).
+pub fn find_prefix_shortcuts(prefix: &Path, engine: Engine) -> Vec<CustomPrefixShortcut> {
+    let effective = wine::vcredist::effective_prefix(prefix, engine);
+    let root = effective.canonicalize().unwrap_or(effective);
+    added::shortcuts::found(&root)
+        .into_iter()
+        .map(|s| CustomPrefixShortcut {
+            name: s.name,
+            program: root.join(s.program),
+            arguments: s.arguments,
+        })
+        .collect()
+}
+
 /// Recommends the optimal launch engine: Linux engine for ELF binaries, Rosetta for Windows PE binaries.
 pub fn recommended_engine(executable: &Path) -> Engine {
     if is_linux_binary(executable) {
@@ -178,11 +287,19 @@ pub fn launch_custom(
         return Err(CustomError::NotExecutable);
     }
 
+    let is_msi = config
+        .executable
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+
     // Launch via Voile Linux Engine (voile-lkd), Proton Experimental, or Proton-GE if selected
-    if matches!(
-        config.engine,
-        Engine::Linux | Engine::ProtonExperimental | Engine::ProtonGe
-    ) && config.runner.is_none()
+    // (.msi packages always run through Rosetta Wine's msiexec).
+    if !is_msi
+        && matches!(
+            config.engine,
+            Engine::Linux | Engine::ProtonExperimental | Engine::ProtonGe
+        )
+        && config.runner.is_none()
     {
         let linux_runtime = voile::linux_runtime(&locations.voile)
             .ok_or(CustomError::WineUnavailable)?;
@@ -515,17 +632,25 @@ pub fn launch_custom(
     let mut command = Command::new(&runner_binary);
     command.current_dir(working_dir);
 
-    // Pass the executable as ./<name> inside working_dir, followed by arguments
-    let file_name = config
-        .executable
-        .file_name()
-        .unwrap_or(config.executable.as_os_str());
-    command.arg(format!("./{}", file_name.to_string_lossy()));
-    for arg in &config.arguments {
-        command.arg(arg);
-    }
-    for arg in wine::chromium::extra_arguments(working_dir, &config.executable, &config.arguments) {
-        command.arg(arg);
+    // Pass .msi packages through msiexec /i; otherwise pass ./<name> inside working_dir.
+    if is_msi {
+        let win_path = wine::windows_path(&config.executable);
+        command.args(["msiexec", "/i", &win_path]);
+        for arg in &config.arguments {
+            command.arg(arg);
+        }
+    } else {
+        let file_name = config
+            .executable
+            .file_name()
+            .unwrap_or(config.executable.as_os_str());
+        command.arg(format!("./{}", file_name.to_string_lossy()));
+        for arg in &config.arguments {
+            command.arg(arg);
+        }
+        for arg in wine::chromium::extra_arguments(working_dir, &config.executable, &config.arguments) {
+            command.arg(arg);
+        }
     }
 
     // Prepare clean environment matching Obelisk runtime conventions

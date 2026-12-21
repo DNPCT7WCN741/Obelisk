@@ -637,6 +637,24 @@ fileprivate struct FfiConverterString: FfiConverter {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterTimestamp: FfiConverterRustBuffer {
     typealias SwiftType = Date
 
@@ -6559,6 +6577,134 @@ public func FfiConverterTypeCustomGameLaunchConfig_lift(_ buf: RustBuffer) throw
 #endif
 public func FfiConverterTypeCustomGameLaunchConfig_lower(_ value: CustomGameLaunchConfig) -> RustBuffer {
     return FfiConverterTypeCustomGameLaunchConfig.lower(value)
+}
+
+
+public struct CustomPrefixShortcut: Equatable, Hashable {
+    public var name: String
+    public var program: String
+    public var arguments: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, program: String, arguments: [String]) {
+        self.name = name
+        self.program = program
+        self.arguments = arguments
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CustomPrefixShortcut: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCustomPrefixShortcut: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CustomPrefixShortcut {
+        return
+            try CustomPrefixShortcut(
+                name: FfiConverterString.read(from: &buf), 
+                program: FfiConverterString.read(from: &buf), 
+                arguments: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CustomPrefixShortcut, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.program, into: &buf)
+        FfiConverterSequenceString.write(value.arguments, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomPrefixShortcut_lift(_ buf: RustBuffer) throws -> CustomPrefixShortcut {
+    return try FfiConverterTypeCustomPrefixShortcut.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomPrefixShortcut_lower(_ value: CustomPrefixShortcut) -> RustBuffer {
+    return FfiConverterTypeCustomPrefixShortcut.lower(value)
+}
+
+
+public struct CustomProgramMetadata: Equatable, Hashable {
+    public var title: String
+    public var iconBytes: Data?
+    public var isInstaller: Bool
+    public var isPackage: Bool
+    public var isArm64Windows: Bool
+    public var isWindows: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, iconBytes: Data?, isInstaller: Bool, isPackage: Bool, isArm64Windows: Bool, isWindows: Bool) {
+        self.title = title
+        self.iconBytes = iconBytes
+        self.isInstaller = isInstaller
+        self.isPackage = isPackage
+        self.isArm64Windows = isArm64Windows
+        self.isWindows = isWindows
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CustomProgramMetadata: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCustomProgramMetadata: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CustomProgramMetadata {
+        return
+            try CustomProgramMetadata(
+                title: FfiConverterString.read(from: &buf), 
+                iconBytes: FfiConverterOptionData.read(from: &buf), 
+                isInstaller: FfiConverterBool.read(from: &buf), 
+                isPackage: FfiConverterBool.read(from: &buf), 
+                isArm64Windows: FfiConverterBool.read(from: &buf), 
+                isWindows: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CustomProgramMetadata, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionData.write(value.iconBytes, into: &buf)
+        FfiConverterBool.write(value.isInstaller, into: &buf)
+        FfiConverterBool.write(value.isPackage, into: &buf)
+        FfiConverterBool.write(value.isArm64Windows, into: &buf)
+        FfiConverterBool.write(value.isWindows, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomProgramMetadata_lift(_ buf: RustBuffer) throws -> CustomProgramMetadata {
+    return try FfiConverterTypeCustomProgramMetadata.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomProgramMetadata_lower(_ value: CustomProgramMetadata) -> RustBuffer {
+    return FfiConverterTypeCustomProgramMetadata.lower(value)
 }
 
 
@@ -17267,6 +17413,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLibraryCache: FfiConverterRustBuffer {
     typealias SwiftType = LibraryCache?
 
@@ -18308,6 +18478,31 @@ fileprivate struct FfiConverterSequenceTypeCachedXboxGame: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCustomPrefixShortcut: FfiConverterRustBuffer {
+    typealias SwiftType = [CustomPrefixShortcut]
+
+    public static func write(_ value: [CustomPrefixShortcut], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCustomPrefixShortcut.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CustomPrefixShortcut] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CustomPrefixShortcut]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCustomPrefixShortcut.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeDownloadItem: FfiConverterRustBuffer {
     typealias SwiftType = [DownloadItem]
 
@@ -19235,6 +19430,19 @@ public func downloadDefaultWineEngine(locations: ObeliskLocations)async throws  
             errorHandler: FfiConverterTypeCustomLaunchError_lift
         )
 }
+/**
+ * Scans a custom game's Wine prefix for Start Menu and Desktop `.lnk` shortcuts
+ * pointing to runnable Windows executables (excluding uninstallers).
+ */
+public func findCustomPrefixShortcuts(prefix: String, engine: LaunchEngine) -> [CustomPrefixShortcut]  {
+    return try!  FfiConverterSequenceTypeCustomPrefixShortcut.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_find_custom_prefix_shortcuts(
+        FfiConverterString.lower(prefix),
+        FfiConverterTypeLaunchEngine_lower(engine),uniffiCallStatus
+    )
+})
+}
 public func forceQuitCustomExecutable(pid: UInt32, prefix: String, runner: String?, locations: ObeliskLocations)throws   {try rustCallWithError(FfiConverterTypeCustomLaunchError_lift) {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_func_force_quit_custom_executable(
@@ -19244,6 +19452,18 @@ public func forceQuitCustomExecutable(pid: UInt32, prefix: String, runner: Strin
         FfiConverterTypeObeliskLocations_lower(locations),uniffiCallStatus
     )
 }
+}
+/**
+ * Extracts display title, embedded `.ico` bytes, architecture, and installer hints
+ * from a custom `.exe` or `.msi` file.
+ */
+public func inspectCustomProgram(path: String) -> CustomProgramMetadata  {
+    return try!  FfiConverterTypeCustomProgramMetadata_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_inspect_custom_program(
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
 }
 /**
  * Downloads Microsoft's official Visual C++ 2015–2022 Redistributable and
@@ -19744,7 +19964,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_func_download_default_wine_engine() != 14503) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_func_find_custom_prefix_shortcuts() != 29433) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_func_force_quit_custom_executable() != 8284) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_func_inspect_custom_program() != 25348) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_install_custom_vcpp() != 18295) {

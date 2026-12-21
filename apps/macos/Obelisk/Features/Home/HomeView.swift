@@ -285,10 +285,10 @@ private struct HomePage: View {
             AccountHome(slot: account.slot, library: account.homeLibrary(
                 cover: XboxView.cover, heroArtwork: XboxView.heroArtwork, heroLogo: XboxView.heroLogo))
         }
-        // The Added programs, as the sidebar lists them, once there are any.
-        let added = model.added.programs.isEmpty ? []
-            : [AccountHome(slot: AddedProgramsModel.slot, library: model.added.homeLibrary())]
-        return steam + epic + gog + xbox + added
+        // Custom games, as the sidebar lists them, once there are any.
+        let custom = model.custom.games.isEmpty ? []
+            : [AccountHome(slot: AccountSlot(.custom), library: model.custom.homeLibrary())]
+        return steam + epic + gog + xbox + custom
     }
 
     /// What every library finds for `query`, by name.
@@ -310,15 +310,14 @@ private struct HomePage: View {
                                 heroLogo: XboxView.heroLogo)
         }
         let custom = model.custom.homeResults(matching: query)
-        let added = model.added.homeResults(matching: query)
-        return LibraryOrder.merge(steam + epic + gog + xbox + [custom, added], title: \.title, rank: { _ in nil })
+        return LibraryOrder.merge(steam + epic + gog + xbox + [custom], title: \.title, rank: { _ in nil })
             .oncePerStorefront
     }
 
     var body: some View {
         let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let libraries = query.isEmpty ? homeLibraries : nil
-        let shelves = libraries.map { HomeShelves($0.map(\.library) + [model.custom.homeLibrary()]) }
+        let shelves = libraries.map { HomeShelves($0.map(\.library)) }
         let heroGame = shelves?.hero
         let searchGames = query.isEmpty ? [] : homeResults(matching: query)
         let backdropOffset = heroGame == nil ? 0 : ObeliskStyle.libraryHeroHeight

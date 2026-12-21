@@ -18,8 +18,7 @@ struct RootView: View {
                 // A view of its own for each account: nothing one shows
                 // carries over to another's.
                 case .account(let slot): AccountLibraryView(model: model, slot: slot).id(slot)
-                case .custom: CustomGamesView(model: model.custom)
-                case .other: OtherView(model: model.added)
+                case .custom, .other: CustomGamesView(model: model.custom)
                 case .vr: VRView(model: model)
                 case .settings: SettingsView(model: model)
                 }

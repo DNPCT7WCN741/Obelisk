@@ -1163,9 +1163,19 @@ RustBuffer uniffi_obelisk_bridge_fn_func_backup_wine_prefix_saves(RustBuffer loc
 uint64_t uniffi_obelisk_bridge_fn_func_download_default_wine_engine(RustBuffer locations
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_FIND_CUSTOM_PREFIX_SHORTCUTS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_FIND_CUSTOM_PREFIX_SHORTCUTS
+RustBuffer uniffi_obelisk_bridge_fn_func_find_custom_prefix_shortcuts(RustBuffer prefix, RustBuffer engine, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_FORCE_QUIT_CUSTOM_EXECUTABLE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_FORCE_QUIT_CUSTOM_EXECUTABLE
 void uniffi_obelisk_bridge_fn_func_force_quit_custom_executable(uint32_t pid, RustBuffer prefix, RustBuffer runner, RustBuffer locations, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_INSPECT_CUSTOM_PROGRAM
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_INSPECT_CUSTOM_PROGRAM
+RustBuffer uniffi_obelisk_bridge_fn_func_inspect_custom_program(RustBuffer path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_INSTALL_CUSTOM_VCPP
@@ -1647,9 +1657,21 @@ uint16_t uniffi_obelisk_bridge_checksum_func_download_default_wine_engine(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_FIND_CUSTOM_PREFIX_SHORTCUTS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_FIND_CUSTOM_PREFIX_SHORTCUTS
+uint16_t uniffi_obelisk_bridge_checksum_func_find_custom_prefix_shortcuts(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_FORCE_QUIT_CUSTOM_EXECUTABLE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_FORCE_QUIT_CUSTOM_EXECUTABLE
 uint16_t uniffi_obelisk_bridge_checksum_func_force_quit_custom_executable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_INSPECT_CUSTOM_PROGRAM
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_INSPECT_CUSTOM_PROGRAM
+uint16_t uniffi_obelisk_bridge_checksum_func_inspect_custom_program(void
     
 );
 #endif

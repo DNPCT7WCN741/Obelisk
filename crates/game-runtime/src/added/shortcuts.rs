@@ -118,7 +118,7 @@ fn local_path(info: &[u8]) -> Option<String> {
 /// inside it, each once, by the name of its first shortcut: the program the
 /// player picks among them is the one its installer installed. Uninstallers
 /// are left out. A desktop that is a link to the Mac's own is never read.
-pub(super) fn found(prefix: &Path) -> Vec<Shortcut> {
+pub(crate) fn found(prefix: &Path) -> Vec<Shortcut> {
     let Ok(root) = prefix.canonicalize() else {
         return Vec::new();
     };

@@ -84,8 +84,6 @@ struct SettingsView: View {
                             ObeliskCardDivider()
                             overlay
                             ObeliskCardDivider()
-                            ratingPrompts
-                            ObeliskCardDivider()
                             protonExperimental
                             ObeliskCardDivider()
                             protonGe
@@ -268,20 +266,6 @@ struct SettingsView: View {
         let downloads = model.downloads
         return downloads.speedLimit == 0 ? L10n.string("ui.settings.download_speed_limit_unlimited")
             : DownloadFormatting.speed(Double(downloads.speedLimit), in: downloads.speedUnit)
-    }
-
-    private var ratingPrompts: some View {
-        ObeliskRow(title: L10n.string("ui.settings.rating_prompts")) {
-            SymbolTile(name: "star.fill", colors: TileColors.gold)
-        } detail: {
-            Text(L10n.string("ui.settings.rating_prompts_description"))
-        } accessory: {
-            Toggle(L10n.string("ui.settings.rating_prompts"), isOn: Bindable(model.ratings).promptsEnabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("settings-rating-prompts")
-        }
     }
 
     private var protonExperimental: some View {

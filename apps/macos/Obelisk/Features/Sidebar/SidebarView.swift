@@ -12,7 +12,6 @@ struct SidebarView: View {
             Section {
                 ForEach(model.accounts, id: \.slot) { row($0.tab, title: model.title(of: $0)) }
                 row(.custom, title: LibrarySection.custom.title)
-                row(.other, title: LibrarySection.other.title)
                 row(.vr, title: LibrarySection.vr.title)
             } header: {
                 Text(L10n.string("ui.library.title"))

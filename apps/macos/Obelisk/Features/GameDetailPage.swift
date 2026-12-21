@@ -491,6 +491,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     private var compatibility: GameCompatibilityButton? {
         guard let ratings, let id = Model.Store.storeGameID(game.id),
               let selection = installations.shownSelection() else { return nil }
+        // Obelisk FX is specifically tuned for VRChat; upstream compatibility reports do not apply.
+        if Model.Store.storefront == .steam && id == "438100" { return nil }
         let ratedGame = RatedGame(store: Model.Store.storefront, id: id, platform: selection.platform)
         return GameCompatibilityButton(game: ratedGame, name: name, ratings: ratings,
                                        installation: installations.ratingInstallation(for: game.id))
